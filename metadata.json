@@ -1,0 +1,6 @@
+{
+  "name": "Kagaz PDF",
+  "description": "Offline Android-ready PDF reader, text editor, document scanner, and secure digital signer with English and Kurdish support.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

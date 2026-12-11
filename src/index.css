@@ -1,0 +1,127 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --accent-primary: #3b5bdb;
+  --accent-primary-hover: #2f4bc4;
+  --accent-soft: rgba(59, 91, 219, 0.1);
+  --accent-text: #3b5bdb;
+  --accent-ring: rgba(59, 91, 219, 0.35);
+}
+
+html.dark {
+  --accent-primary: #5c7cfa;
+  --accent-primary-hover: #4c6ef5;
+  --accent-soft: rgba(92, 124, 250, 0.16);
+  --accent-text: #84a0ff;
+  --accent-ring: rgba(92, 124, 250, 0.45);
+}
+
+html[data-theme="emerald"] {
+  --accent-primary: #0f766e;
+  --accent-primary-hover: #115e59;
+  --accent-soft: rgba(15, 118, 110, 0.1);
+  --accent-text: #0f766e;
+  --accent-ring: rgba(15, 118, 110, 0.35);
+}
+html.dark[data-theme="emerald"] {
+  --accent-primary: #0d9488;
+  --accent-primary-hover: #0f766e;
+  --accent-soft: rgba(20, 184, 166, 0.16);
+  --accent-text: #5eead4;
+  --accent-ring: rgba(20, 184, 166, 0.45);
+}
+
+html[data-theme="crimson"] {
+  --accent-primary: #b91c1c;
+  --accent-primary-hover: #991b1b;
+  --accent-soft: rgba(185, 28, 28, 0.1);
+  --accent-text: #b91c1c;
+  --accent-ring: rgba(185, 28, 28, 0.35);
+}
+html.dark[data-theme="crimson"] {
+  --accent-primary: #dc2626;
+  --accent-primary-hover: #b91c1c;
+  --accent-soft: rgba(239, 68, 68, 0.16);
+  --accent-text: #fca5a5;
+  --accent-ring: rgba(239, 68, 68, 0.45);
+}
+
+html[data-theme="amber"] {
+  --accent-primary: #b45309;
+  --accent-primary-hover: #92400e;
+  --accent-soft: rgba(180, 83, 9, 0.1);
+  --accent-text: #b45309;
+  --accent-ring: rgba(180, 83, 9, 0.35);
+}
+html.dark[data-theme="amber"] {
+  --accent-primary: #d97706;
+  --accent-primary-hover: #b45309;
+  --accent-soft: rgba(245, 158, 11, 0.16);
+  --accent-text: #fcd34d;
+  --accent-ring: rgba(245, 158, 11, 0.45);
+}
+
+html[data-theme="plum"] {
+  --accent-primary: #6d28d9;
+  --accent-primary-hover: #5b21b6;
+  --accent-soft: rgba(109, 40, 217, 0.1);
+  --accent-text: #6d28d9;
+  --accent-ring: rgba(109, 40, 217, 0.35);
+}
+html.dark[data-theme="plum"] {
+  --accent-primary: #8b5cf6;
+  --accent-primary-hover: #7c3aed;
+  --accent-soft: rgba(139, 92, 246, 0.16);
+  --accent-text: #c4b5fd;
+  --accent-ring: rgba(139, 92, 246, 0.45);
+}
+
+@layer base {
+  html {
+    font-family: "Plus Jakarta Sans", "Manrope", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, "Noto Sans Arabic", sans-serif;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    background-color: #f6f7f9;
+    color: #111827;
+    margin: 0;
+    overscroll-behavior-y: contain;
+  }
+
+  html.dark body {
+    background-color: #0f1216;
+    color: #f3f4f6;
+  }
+}
+
+.accent-bg {
+  background-color: var(--accent-primary);
+}
+.accent-bg:hover {
+  background-color: var(--accent-primary-hover);
+}
+.accent-soft-bg {
+  background-color: var(--accent-soft);
+}
+.accent-text {
+  color: var(--accent-text);
+}
+.accent-border {
+  border-color: var(--accent-primary);
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+.pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

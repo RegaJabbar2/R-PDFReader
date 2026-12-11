@@ -1,0 +1,385 @@
+import {useEffect, useState} from 'react';
+import {Combine, FileText, ScanLine, Settings} from 'lucide-react';
+import {CombinePdfsView} from './components/CombinePdfsView';
+import {PdfEditorWorkspace} from './components/PdfEditorWorkspace';
+import {PdfFilesView} from './components/PdfFilesView';
+import {ScanView} from './components/ScanView';
+import {SettingsView} from './components/SettingsView';
+import {getTranslations, isRtlLanguage} from './i18n/translations';
+import type {AppSettings, AppTab, SavedSignature, StoredPdfFile} from './types/pdf';
+import {
+  clearAllSignatures,
+  deleteStoredPdf,
+  listSavedSignatures,
+  listStoredPdfs,
+  loadSettings,
+  saveSettings,
+  saveSignatureItem,
+  saveStoredPdf,
+} from './utils/offlineStorage';
+import {computeSha256Hex, createSampleEditablePdf, loadPdfForViewing} from './utils/pdfEngine';
+
+const SEEDED_FLAG_KEY = 'r_pdfreader_sample_seeded_v1';
+const APP_ICON_URL =
+  '/assets/aistudio/Gemini_Generated_Image_26m46o26m46o26m4_0bee538e.jpeg';
+
+export default function App() {
+  const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
+  const [activeTab, setActiveTab] = useState<AppTab>('files');
+  const [files, setFiles] = useState<StoredPdfFile[]>([]);
+  const [savedSignatures, setSavedSignatures] = useState<SavedSignature[]>([]);
+  const [isLoadingFiles, setIsLoadingFiles] = useState(true);
+  const [activePdf, setActivePdf] = useState<StoredPdfFile | null>(null);
+
+  const t = getTranslations(settings.language);
+  const isRtl = isRtlLanguage(settings.language);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    root.classList.toggle('dark', settings.darkMode);
+    root.setAttribute('data-theme', settings.colorTheme);
+    root.dir = isRtl ? 'rtl' : 'ltr';
+    root.lang = settings.language;
+    saveSettings(settings);
+  }, [settings, isRtl]);
+
+  const addSampleDocument = async (): Promise<StoredPdfFile> => {
+    const sample = await createSampleEditablePdf();
+    const buffer = sample.bytes.slice().buffer;
+    const now = Date.now();
+    const item: StoredPdfFile = {
+      id: `pdf-sample-${now}`,
+      name: 'Sample_Service_Agreement.pdf',
+      data: buffer,
+      pageCount: sample.pageCount,
+      sizeBytes: sample.bytes.byteLength,
+      lastOpenedAt: now,
+      updatedAt: now,
+      isSigned: false,
+      sha256: sample.sha256,
+    };
+    await saveStoredPdf(item);
+    setFiles((prev) => [item, ...prev.filter((f) => f.id !== item.id)]);
+    return item;
+  };
+
+  useEffect(() => {
+    let active = true;
+    const init = async () => {
+      try {
+        const [storedPdfs, sigs] = await Promise.all([
+          listStoredPdfs(),
+          listSavedSignatures(),
+        ]);
+        if (!active) return;
+
+        if (storedPdfs.length === 0 && !window.localStorage.getItem(SEEDED_FLAG_KEY)) {
+          window.localStorage.setItem(SEEDED_FLAG_KEY, '1');
+          const sample = await createSampleEditablePdf();
+          const buffer = sample.bytes.slice().buffer;
+          const now = Date.now();
+          const sampleDoc: StoredPdfFile = {
+            id: 'pdf-sample-initial',
+            name: 'Sample_Service_Agreement.pdf',
+            data: buffer,
+            pageCount: sample.pageCount,
+            sizeBytes: sample.bytes.byteLength,
+            lastOpenedAt: now,
+            updatedAt: now,
+            isSigned: false,
+            sha256: sample.sha256,
+          };
+          await saveStoredPdf(sampleDoc);
+          if (active) setFiles([sampleDoc]);
+        } else {
+          setFiles(storedPdfs);
+        }
+        if (active) setSavedSignatures(sigs);
+      } finally {
+        if (active) setIsLoadingFiles(false);
+      }
+    };
+    void init();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleUpdateSettings = (partial: Partial<AppSettings>) => {
+    setSettings((prev) => ({...prev, ...partial}));
+  };
+
+  const handleOpenLocalFile = async (rawFile: File) => {
+    const buffer = await rawFile.arrayBuffer();
+    const [parsed, sha256] = await Promise.all([
+      loadPdfForViewing(buffer),
+      computeSha256Hex(buffer),
+    ]);
+    const now = Date.now();
+    const item: StoredPdfFile = {
+      id: `pdf-${now}-${Math.random().toString(36).slice(2, 6)}`,
+      name: rawFile.name.endsWith('.pdf') ? rawFile.name : `${rawFile.name}.pdf`,
+      data: buffer,
+      pageCount: parsed.pageCount,
+      sizeBytes: buffer.byteLength,
+      lastOpenedAt: now,
+      updatedAt: now,
+      isSigned: false,
+      sha256,
+    };
+    await saveStoredPdf(item);
+    setFiles((prev) => [item, ...prev]);
+    setActivePdf(item);
+  };
+
+  const handleSelectRecentPdf = async (file: StoredPdfFile) => {
+    const touched: StoredPdfFile = {...file, lastOpenedAt: Date.now()};
+    await saveStoredPdf(touched);
+    setFiles((prev) =>
+      [touched, ...prev.filter((f) => f.id !== file.id)].sort(
+        (a, b) => b.lastOpenedAt - a.lastOpenedAt,
+      ),
+    );
+    setActivePdf(touched);
+  };
+
+  const handleDeletePdf = async (id: string) => {
+    await deleteStoredPdf(id);
+    setFiles((prev) => prev.filter((f) => f.id !== id));
+  };
+
+  const handleRenamePdf = async (id: string, nextName: string) => {
+    const target = files.find((f) => f.id === id);
+    if (!target) return;
+    const updated: StoredPdfFile = {...target, name: nextName, updatedAt: Date.now()};
+    await saveStoredPdf(updated);
+    setFiles((prev) => prev.map((f) => (f.id === id ? updated : f)));
+  };
+
+  const handleGeneratedPdfCreated = async (
+    name: string,
+    bytes: Uint8Array,
+    sha256: string,
+    pageCount: number,
+  ) => {
+    const now = Date.now();
+    const item: StoredPdfFile = {
+      id: `gen-pdf-${now}-${Math.random().toString(36).slice(2, 6)}`,
+      name,
+      data: bytes.slice().buffer,
+      pageCount,
+      sizeBytes: bytes.byteLength,
+      lastOpenedAt: now,
+      updatedAt: now,
+      isSigned: false,
+      sha256,
+    };
+    await saveStoredPdf(item);
+    setFiles((prev) => [item, ...prev]);
+    setActiveTab('files');
+    setActivePdf(item);
+  };
+
+  const handleSaveDocumentFromEditor = async (updated: StoredPdfFile) => {
+    await saveStoredPdf(updated);
+    setFiles((prev) =>
+      [updated, ...prev.filter((f) => f.id !== updated.id)].sort(
+        (a, b) => b.lastOpenedAt - a.lastOpenedAt,
+      ),
+    );
+    setActivePdf(updated);
+  };
+
+  const handleSaveAsDocumentFromEditor = async (newCopy: StoredPdfFile) => {
+    await saveStoredPdf(newCopy);
+    setFiles((prev) =>
+      [newCopy, ...prev].sort((a, b) => b.lastOpenedAt - a.lastOpenedAt),
+    );
+    setActivePdf(newCopy);
+  };
+
+  const handleSaveSignatureForReuse = async (label: string, dataUrl: string) => {
+    const sig: SavedSignature = {
+      id: `sig-${Date.now()}`,
+      label,
+      dataUrl,
+      createdAt: Date.now(),
+    };
+    await saveSignatureItem(sig);
+    setSavedSignatures((prev) => [sig, ...prev]);
+  };
+
+  const handleClearSignatures = async () => {
+    await clearAllSignatures();
+    setSavedSignatures([]);
+  };
+
+  if (activePdf) {
+    return (
+      <PdfEditorWorkspace
+        t={t}
+        file={activePdf}
+        savedSignatures={savedSignatures}
+        requirePinToSign={settings.requirePinToSign}
+        signingPinHash={settings.signingPinHash}
+        onBack={() => setActivePdf(null)}
+        onSaveDocument={handleSaveDocumentFromEditor}
+        onSaveAsDocument={handleSaveAsDocumentFromEditor}
+        onSaveSignatureForReuse={handleSaveSignatureForReuse}
+      />
+    );
+  }
+
+  return (
+    <div className="min-h-dvh flex flex-col bg-[#f6f7f9] dark:bg-[#0f1216] text-slate-900 dark:text-slate-100">
+      {/* Compact Top App Bar */}
+      <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-4 border-b border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/90 px-4 backdrop-blur-md">
+        <div className="mx-auto flex w-full max-w-5xl items-center justify-between gap-4">
+          <div className="flex items-center gap-2.5 shrink-0">
+            <img
+              src={APP_ICON_URL}
+              alt={t.appName}
+              className="h-8 w-8 rounded-lg object-cover shadow-xs"
+            />
+            <span className="text-lg font-bold tracking-tight whitespace-nowrap shrink-0">
+              {t.appName}
+            </span>
+          </div>
+          <span className="text-xs font-medium text-slate-500 dark:text-slate-400 tabular-nums whitespace-nowrap shrink-0">
+            {t.versionLabel}
+          </span>
+        </div>
+      </header>
+
+      {/* Main Screen Content */}
+      <main className="flex-1">
+        {activeTab === 'files' && (
+          <PdfFilesView
+            t={t}
+            files={files}
+            isLoading={isLoadingFiles}
+            onOpenLocalFile={(f) => void handleOpenLocalFile(f)}
+            onSelectPdf={(f) => void handleSelectRecentPdf(f)}
+            onDeletePdf={(id) => void handleDeletePdf(id)}
+            onRenamePdf={(id, nextName) => void handleRenamePdf(id, nextName)}
+            onLoadSamplePdf={() => void addSampleDocument()}
+          />
+        )}
+
+        {activeTab === 'combine' && (
+          <CombinePdfsView
+            t={t}
+            libraryFiles={files}
+            onCombinedCreated={(n, b, h, c) =>
+              void handleGeneratedPdfCreated(n, b, h, c)
+            }
+          />
+        )}
+
+        {activeTab === 'scan' && (
+          <ScanView
+            t={t}
+            onPdfCreated={(n, b, h, c) => void handleGeneratedPdfCreated(n, b, h, c)}
+          />
+        )}
+
+        {activeTab === 'settings' && (
+          <SettingsView
+            t={t}
+            settings={settings}
+            onUpdateSettings={handleUpdateSettings}
+            onClearSignatures={handleClearSignatures}
+            onAddSamplePdf={async () => {
+              await addSampleDocument();
+            }}
+          />
+        )}
+      </main>
+
+      {/* Fixed Bottom 4-Option Navigation Bar */}
+      <nav
+        dir="ltr"
+        aria-label="Primary navigation"
+        className="fixed bottom-0 left-0 right-0 z-40 border-t border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md pb-safe"
+      >
+        <div className="mx-auto grid h-16 max-w-5xl grid-cols-4 items-center px-1 sm:px-2">
+          {/* Bottom Left: Pdf Files */}
+          <button
+            type="button"
+            dir={isRtl ? 'rtl' : 'ltr'}
+            onClick={() => setActiveTab('files')}
+            aria-current={activeTab === 'files' ? 'page' : undefined}
+            className={`flex min-h-[48px] flex-col items-center justify-center gap-1 rounded-xl px-1 transition-colors ${
+              activeTab === 'files'
+                ? 'accent-text font-semibold'
+                : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+            }`}
+          >
+            <FileText className="h-5 w-5 shrink-0" aria-hidden="true" />
+            <span className="text-[10px] sm:text-[11px] leading-tight text-center truncate max-w-full">
+              {t.navPdfFiles}
+            </span>
+          </button>
+
+          {/* Bottom 2nd: Combine PDF Files */}
+          <button
+            type="button"
+            dir={isRtl ? 'rtl' : 'ltr'}
+            onClick={() => setActiveTab('combine')}
+            aria-current={activeTab === 'combine' ? 'page' : undefined}
+            className={`flex min-h-[48px] flex-col items-center justify-center gap-1 rounded-xl px-1 transition-colors ${
+              activeTab === 'combine'
+                ? 'accent-text font-semibold'
+                : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+            }`}
+          >
+            <Combine className="h-5 w-5 shrink-0" aria-hidden="true" />
+            <span className="text-[10px] sm:text-[11px] leading-tight text-center truncate max-w-full">
+              {t.navCombine}
+            </span>
+          </button>
+
+          {/* Bottom 3rd: Scan */}
+          <button
+            type="button"
+            dir={isRtl ? 'rtl' : 'ltr'}
+            onClick={() => setActiveTab('scan')}
+            aria-current={activeTab === 'scan' ? 'page' : undefined}
+            className="flex flex-col items-center justify-center px-1"
+          >
+            <span
+              className={`flex h-11 items-center justify-center gap-1.5 rounded-2xl px-3.5 sm:px-5 transition-transform active:scale-95 ${
+                activeTab === 'scan'
+                  ? 'accent-bg text-white shadow-md'
+                  : 'accent-soft-bg accent-text hover:opacity-90'
+              }`}
+            >
+              <ScanLine className="h-5 w-5 shrink-0" aria-hidden="true" />
+              <span className="text-[11px] sm:text-xs font-semibold whitespace-nowrap">
+                {t.navScan}
+              </span>
+            </span>
+          </button>
+
+          {/* Bottom Right: Settings */}
+          <button
+            type="button"
+            dir={isRtl ? 'rtl' : 'ltr'}
+            onClick={() => setActiveTab('settings')}
+            aria-current={activeTab === 'settings' ? 'page' : undefined}
+            className={`flex min-h-[48px] flex-col items-center justify-center gap-1 rounded-xl px-1 transition-colors ${
+              activeTab === 'settings'
+                ? 'accent-text font-semibold'
+                : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+            }`}
+          >
+            <Settings className="h-5 w-5 shrink-0" aria-hidden="true" />
+            <span className="text-[10px] sm:text-[11px] leading-tight text-center truncate max-w-full">
+              {t.navSettings}
+            </span>
+          </button>
+        </div>
+      </nav>
+    </div>
+  );
+}
