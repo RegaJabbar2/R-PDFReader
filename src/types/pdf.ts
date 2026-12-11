@@ -10,6 +10,7 @@ export interface AppSettings {
   language: LanguageCode;
   requirePinToSign: boolean;
   signingPinHash: string | null;
+  defaultSignerName?: string;
 }
 
 export interface StoredPdfFile {
@@ -44,6 +45,9 @@ export interface ExtractedTextItem {
   isItalic: boolean;
 }
 
+export type TextFontFamily = 'sans' | 'serif' | 'mono';
+export type TextAlign = 'left' | 'center' | 'right';
+
 export interface TextEditOverlay {
   id: string;
   sourceItemId?: string;
@@ -54,10 +58,20 @@ export interface TextEditOverlay {
   yRatio: number;
   widthRatio: number;
   heightRatio: number;
+  // Original extracted box location to mask when an existing text block is edited or moved
+  coverXRatio?: number;
+  coverYRatio?: number;
+  coverWidthRatio?: number;
+  coverHeightRatio?: number;
   fontSizePt: number;
+  fontFamily?: TextFontFamily;
+  align?: TextAlign;
   color: string;
+  backgroundColor?: string;
+  opacity?: number;
   bold: boolean;
   italic: boolean;
+  underline?: boolean;
   isNew: boolean;
   coverBackground: boolean;
 }
@@ -68,6 +82,9 @@ export type AnnotationTool =
   | 'rect'
   | 'circle'
   | 'line'
+  | 'arrow'
+  | 'checkmark'
+  | 'stamp'
   | 'whiteout'
   | 'note';
 
@@ -83,6 +100,7 @@ export interface PdfAnnotation {
   heightRatio: number;
   points?: Array<{x: number; y: number}>;
   noteText?: string;
+  stampText?: string;
 }
 
 export interface PlacedSignature {
@@ -105,11 +123,26 @@ export interface PageOperationState {
   rotations: Record<number, number>;
 }
 
+export interface WatermarkConfig {
+  text: string;
+  color: string;
+  opacity: number;
+  fontSizePt: number;
+}
+
+export interface PdfMetadataInfo {
+  title: string;
+  author: string;
+  subject: string;
+  keywords: string;
+}
+
 export interface EditorStateSnapshot {
   textEdits: TextEditOverlay[];
   annotations: PdfAnnotation[];
   signatures: PlacedSignature[];
   pageOps: PageOperationState;
+  watermark?: WatermarkConfig | null;
 }
 
 export type EditorMode = 'read' | 'editText' | 'draw' | 'sign' | 'annotate' | 'pages';
@@ -122,4 +155,7 @@ export interface ScannedPage {
   processedDataUrl: string;
   filter: ScanFilter;
   rotation: number;
+  brightness?: number;
+  contrast?: number;
 }
+

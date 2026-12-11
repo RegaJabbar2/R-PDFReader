@@ -1,5 +1,5 @@
 import React, {useEffect, useRef, useState} from 'react';
-import {Check, Eraser, Lock, PenTool, Type, X} from 'lucide-react';
+import {Check, Eraser, Lock, PenTool, Trash2, Type, X} from 'lucide-react';
 import type {TranslationStrings} from '../i18n/translations';
 import type {SavedSignature} from '../types/pdf';
 import {hashPinSync} from '../utils/pdfGeometry';
@@ -7,10 +7,12 @@ import {hashPinSync} from '../utils/pdfGeometry';
 interface SignatureModalProps {
   t: TranslationStrings;
   savedSignatures: SavedSignature[];
+  defaultSignerName?: string;
   requirePin: boolean;
   signingPinHash: string | null;
   pinUnlocked: boolean;
   onUnlockPin: () => void;
+  onDeleteSignature: (id: string) => void;
   onClose: () => void;
   onConfirmSignature: (payload: {
     dataUrl: string;
@@ -23,10 +25,12 @@ interface SignatureModalProps {
 export const SignatureModal: React.FC<SignatureModalProps> = ({
   t,
   savedSignatures,
+  defaultSignerName = '',
   requirePin,
   signingPinHash,
   pinUnlocked,
   onUnlockPin,
+  onDeleteSignature,
   onClose,
   onConfirmSignature,
 }) => {
@@ -35,7 +39,8 @@ export const SignatureModal: React.FC<SignatureModalProps> = ({
 
   const [tab, setTab] = useState<'draw' | 'type' | 'saved'>('draw');
   const [inkColor, setInkColor] = useState('#111827');
-  const [signerName, setSignerName] = useState('');
+  const [penWidth, setPenWidth] = useState<number>(4.2);
+  const [signerName, setSignerName] = useState(defaultSignerName);
   const [typedSignature, setTypedSignature] = useState('');
   const [includeStamp, setIncludeStamp] = useState(true);
   const [saveForReuse, setSaveForReuse] = useState(true);
@@ -86,7 +91,7 @@ export const SignatureModal: React.FC<SignatureModalProps> = ({
     if (ctx) {
       ctx.fillStyle = inkColor;
       ctx.beginPath();
-      ctx.arc(pt.x, pt.y, 1.8, 0, Math.PI * 2);
+      ctx.arc(pt.x, pt.y, penWidth * 0.45, 0, Math.PI * 2);
       ctx.fill();
     }
     setHasDrawn(true);
@@ -99,7 +104,7 @@ export const SignatureModal: React.FC<SignatureModalProps> = ({
     if (!canvas || !ctx || !lastPointRef.current) return;
     const pt = getCanvasPoint(e);
     ctx.strokeStyle = inkColor;
-    ctx.lineWidth = 4.2;
+    ctx.lineWidth = penWidth;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     ctx.beginPath();
@@ -159,6 +164,7 @@ export const SignatureModal: React.FC<SignatureModalProps> = ({
   };
 
   const colors = ['#111827', '#1d4ed8', '#b91c1c'];
+  const widths = [2.4, 4.2, 7.2];
 
   return (
     <div
@@ -273,7 +279,7 @@ export const SignatureModal: React.FC<SignatureModalProps> = ({
 
             {tab === 'draw' && (
               <div className="space-y-2">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
                       {t.inkColor}
@@ -292,6 +298,30 @@ export const SignatureModal: React.FC<SignatureModalProps> = ({
                         style={{backgroundColor: c}}
                       />
                     ))}
+
+                    <span className="ms-2 text-xs font-medium text-slate-600 dark:text-slate-400">
+                      {t.penThickness}
+                    </span>
+                    <div className="flex items-center gap-1">
+                      {widths.map((w) => (
+                        <button
+                          key={w}
+                          type="button"
+                          onClick={() => setPenWidth(w)}
+                          aria-label={`${t.penThickness} ${w}px`}
+                          className={`h-7 w-7 inline-flex items-center justify-center rounded-lg border ${
+                            penWidth === w
+                              ? 'accent-border accent-soft-bg'
+                              : 'border-slate-200 dark:border-slate-700'
+                          }`}
+                        >
+                          <span
+                            className="rounded-full bg-slate-800 dark:bg-slate-200"
+                            style={{width: `${Math.round(w * 2)}px`, height: `${Math.round(w * 2)}px`}}
+                          />
+                        </button>
+                      ))}
+                    </div>
                   </div>
                   <button
                     type="button"
@@ -347,26 +377,40 @@ export const SignatureModal: React.FC<SignatureModalProps> = ({
                   </p>
                 ) : (
                   savedSignatures.map((sig) => (
-                    <button
+                    <div
                       key={sig.id}
-                      type="button"
-                      onClick={() =>
-                        onConfirmSignature({
-                          dataUrl: sig.dataUrl,
-                          signerName: signerName.trim() || sig.label,
-                          includeVerificationStamp: includeStamp,
-                          saveForReuse: false,
-                        })
-                      }
-                      className="flex w-full items-center justify-between gap-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white p-3 hover:border-[var(--accent-primary)] transition-colors"
+                      className="flex items-center gap-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 p-2"
                     >
-                      <img
-                        src={sig.dataUrl}
-                        alt={sig.label}
-                        className="h-12 max-w-[180px] object-contain"
-                      />
-                      <span className="text-xs font-medium text-slate-700">{sig.label}</span>
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onConfirmSignature({
+                            dataUrl: sig.dataUrl,
+                            signerName: signerName.trim() || sig.label,
+                            includeVerificationStamp: includeStamp,
+                            saveForReuse: false,
+                          })
+                        }
+                        className="flex flex-1 min-w-0 items-center justify-between gap-3 rounded-lg p-1.5 hover:bg-slate-50 dark:hover:bg-slate-900 transition-colors"
+                      >
+                        <img
+                          src={sig.dataUrl}
+                          alt={sig.label}
+                          className="h-12 max-w-[170px] object-contain bg-white rounded px-1"
+                        />
+                        <span className="truncate text-xs font-medium text-slate-700 dark:text-slate-200">
+                          {sig.label}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onDeleteSignature(sig.id)}
+                        aria-label={`${t.deleteSavedSignature} ${sig.label}`}
+                        className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-lg text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 shrink-0"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </div>
                   ))
                 )}
               </div>

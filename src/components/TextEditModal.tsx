@@ -1,13 +1,25 @@
 import React, {useState} from 'react';
-import {Bold, Italic, RotateCcw, Trash2, X} from 'lucide-react';
+import {
+  AlignCenter,
+  AlignLeft,
+  AlignRight,
+  Bold,
+  Copy,
+  Italic,
+  RotateCcw,
+  Trash2,
+  Underline,
+  X,
+} from 'lucide-react';
 import type {TranslationStrings} from '../i18n/translations';
-import type {TextEditOverlay} from '../types/pdf';
+import type {TextAlign, TextEditOverlay, TextFontFamily} from '../types/pdf';
 
 interface TextEditModalProps {
   t: TranslationStrings;
   draft: TextEditOverlay;
   onClose: () => void;
   onApply: (updated: TextEditOverlay) => void;
+  onDuplicate?: (item: TextEditOverlay) => void;
   onRevertOrDelete: (id: string) => void;
 }
 
@@ -16,26 +28,44 @@ export const TextEditModal: React.FC<TextEditModalProps> = ({
   draft,
   onClose,
   onApply,
+  onDuplicate,
   onRevertOrDelete,
 }) => {
   const [text, setText] = useState(draft.text);
   const [fontSizePt, setFontSizePt] = useState(draft.fontSizePt);
+  const [fontFamily, setFontFamily] = useState<TextFontFamily>(draft.fontFamily ?? 'sans');
+  const [align, setAlign] = useState<TextAlign>(draft.align ?? 'left');
   const [color, setColor] = useState(draft.color);
+  const [backgroundColor, setBackgroundColor] = useState(draft.backgroundColor ?? 'transparent');
+  const [opacity, setOpacity] = useState(draft.opacity ?? 1);
   const [bold, setBold] = useState(draft.bold);
   const [italic, setItalic] = useState(draft.italic);
+  const [underline, setUnderline] = useState(Boolean(draft.underline));
 
-  const colorChoices = ['#111827', '#1d4ed8', '#b91c1c', '#047857', '#6d28d9'];
+  const colorChoices = ['#111827', '#1d4ed8', '#b91c1c', '#047857', '#6d28d9', '#d97706'];
+  const bgChoices = [
+    {id: 'transparent', label: t.bgTransparent, swatch: 'transparent'},
+    {id: '#ffffff', label: t.bgWhite, swatch: '#ffffff'},
+    {id: '#fef08a', label: t.bgHighlight, swatch: '#fef08a'},
+  ];
+
+  const buildPayload = (): TextEditOverlay => ({
+    ...draft,
+    text,
+    fontSizePt,
+    fontFamily,
+    align,
+    color,
+    backgroundColor,
+    opacity,
+    bold,
+    italic,
+    underline,
+  });
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    onApply({
-      ...draft,
-      text,
-      fontSizePt,
-      color,
-      bold,
-      italic,
-    });
+    onApply(buildPayload());
   };
 
   return (
@@ -47,7 +77,7 @@ export const TextEditModal: React.FC<TextEditModalProps> = ({
     >
       <form
         onSubmit={handleSubmit}
-        className="w-full max-w-md rounded-t-3xl sm:rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-2xl space-y-4"
+        className="w-full max-w-lg max-h-[92dvh] overflow-y-auto rounded-t-3xl sm:rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-2xl space-y-4"
       >
         <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
           <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
@@ -76,19 +106,101 @@ export const TextEditModal: React.FC<TextEditModalProps> = ({
           />
         </div>
 
+        {/* Font Family & Alignment */}
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <label className="text-xs font-medium text-slate-600 dark:text-slate-400">
+          <div className="flex items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-700 p-1">
+            {(
+              [
+                {id: 'sans', label: t.fontSans},
+                {id: 'serif', label: t.fontSerif},
+                {id: 'mono', label: t.fontMono},
+              ] as const
+            ).map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => setFontFamily(f.id)}
+                className={`min-h-[34px] rounded-lg px-2.5 text-xs font-medium transition-colors ${
+                  fontFamily === f.id
+                    ? 'accent-bg text-white'
+                    : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-700 p-1">
+            <button
+              type="button"
+              onClick={() => setAlign('left')}
+              aria-label={t.alignLeft}
+              aria-pressed={align === 'left'}
+              className={`min-h-[34px] min-w-[34px] inline-flex items-center justify-center rounded-lg ${
+                align === 'left'
+                  ? 'accent-bg text-white'
+                  : 'text-slate-700 dark:text-slate-300'
+              }`}
+            >
+              <AlignLeft className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setAlign('center')}
+              aria-label={t.alignCenter}
+              aria-pressed={align === 'center'}
+              className={`min-h-[34px] min-w-[34px] inline-flex items-center justify-center rounded-lg ${
+                align === 'center'
+                  ? 'accent-bg text-white'
+                  : 'text-slate-700 dark:text-slate-300'
+              }`}
+            >
+              <AlignCenter className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setAlign('right')}
+              aria-label={t.alignRight}
+              aria-pressed={align === 'right'}
+              className={`min-h-[34px] min-w-[34px] inline-flex items-center justify-center rounded-lg ${
+                align === 'right'
+                  ? 'accent-bg text-white'
+                  : 'text-slate-700 dark:text-slate-300'
+              }`}
+            >
+              <AlignRight className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Size & Bold/Italic/Underline */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2 flex-1 min-w-[180px]">
+            <label className="text-xs font-medium text-slate-600 dark:text-slate-400 shrink-0">
               {t.fontSize}
             </label>
             <input
+              type="range"
+              min={7}
+              max={64}
+              step={0.5}
+              value={fontSizePt}
+              onChange={(e) => setFontSizePt(Number(e.target.value))}
+              aria-label={`${t.fontSize} slider`}
+              className="flex-1 accent-[var(--accent)]"
+            />
+            <input
               type="number"
               min={7}
-              max={48}
+              max={72}
+              step={0.5}
               value={fontSizePt}
-              onChange={(e) => setFontSizePt(Math.max(7, Math.min(48, Number(e.target.value) || 12)))}
+              onChange={(e) =>
+                setFontSizePt(Math.max(7, Math.min(72, Number(e.target.value) || 12)))
+              }
               aria-label={t.fontSize}
-              className="min-h-[40px] w-16 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-2 text-center text-sm tabular-nums text-slate-900 dark:text-slate-100"
+              className="min-h-[38px] w-16 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-2 text-center text-sm tabular-nums text-slate-900 dark:text-slate-100"
             />
           </div>
 
@@ -98,7 +210,7 @@ export const TextEditModal: React.FC<TextEditModalProps> = ({
               onClick={() => setBold(!bold)}
               aria-pressed={bold}
               aria-label={t.bold}
-              className={`min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-xl border transition-colors ${
+              className={`min-h-[38px] min-w-[38px] inline-flex items-center justify-center rounded-xl border transition-colors ${
                 bold
                   ? 'accent-bg border-transparent text-white'
                   : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
@@ -111,7 +223,7 @@ export const TextEditModal: React.FC<TextEditModalProps> = ({
               onClick={() => setItalic(!italic)}
               aria-pressed={italic}
               aria-label={t.italic}
-              className={`min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-xl border transition-colors ${
+              className={`min-h-[38px] min-w-[38px] inline-flex items-center justify-center rounded-xl border transition-colors ${
                 italic
                   ? 'accent-bg border-transparent text-white'
                   : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
@@ -119,10 +231,24 @@ export const TextEditModal: React.FC<TextEditModalProps> = ({
             >
               <Italic className="h-4 w-4" />
             </button>
+            <button
+              type="button"
+              onClick={() => setUnderline(!underline)}
+              aria-pressed={underline}
+              aria-label={t.underline}
+              className={`min-h-[38px] min-w-[38px] inline-flex items-center justify-center rounded-xl border transition-colors ${
+                underline
+                  ? 'accent-bg border-transparent text-white'
+                  : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+              }`}
+            >
+              <Underline className="h-4 w-4" />
+            </button>
           </div>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        {/* Text Color + Custom Picker */}
+        <div className="flex flex-wrap items-center gap-2.5">
           <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
             {t.textColor}
           </span>
@@ -138,21 +264,82 @@ export const TextEditModal: React.FC<TextEditModalProps> = ({
               style={{backgroundColor: c}}
             />
           ))}
+          <input
+            type="color"
+            value={color}
+            onChange={(e) => setColor(e.target.value)}
+            aria-label={`${t.textColor} custom`}
+            className="h-7 w-8 cursor-pointer rounded-md border border-slate-300 dark:border-slate-700 bg-transparent p-0"
+          />
         </div>
 
-        <div className="flex items-center justify-between gap-2 pt-2">
-          <button
-            type="button"
-            onClick={() => onRevertOrDelete(draft.id)}
-            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-red-200 dark:border-red-900/50 px-3.5 py-2 text-xs font-semibold text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30"
-          >
-            {draft.isNew ? <Trash2 className="h-4 w-4" /> : <RotateCcw className="h-4 w-4" />}
-            <span>{draft.isNew ? t.deleteTextBlock : t.resetEdit}</span>
-          </button>
+        {/* Box Fill & Opacity */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-1.5">
+            <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
+              {t.backgroundFill}
+            </span>
+            {bgChoices.map((bg) => (
+              <button
+                key={bg.id}
+                type="button"
+                onClick={() => setBackgroundColor(bg.id)}
+                className={`min-h-[32px] rounded-lg border px-2 text-xs font-medium transition-colors ${
+                  backgroundColor === bg.id
+                    ? 'border-[var(--accent)] accent-soft-bg accent-text'
+                    : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                }`}
+              >
+                {bg.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
+              {t.opacityLabel}
+            </span>
+            <input
+              type="range"
+              min={0.25}
+              max={1}
+              step={0.05}
+              value={opacity}
+              onChange={(e) => setOpacity(Number(e.target.value))}
+              aria-label={t.opacityLabel}
+              className="w-20 accent-[var(--accent)]"
+            />
+            <span className="text-xs tabular-nums text-slate-700 dark:text-slate-300 w-9 text-end">
+              {Math.round(opacity * 100)}%
+            </span>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => onRevertOrDelete(draft.id)}
+              className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-red-200 dark:border-red-900/50 px-3 py-2 text-xs font-semibold text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30"
+            >
+              {draft.isNew ? <Trash2 className="h-4 w-4" /> : <RotateCcw className="h-4 w-4" />}
+              <span>{draft.isNew ? t.deleteTextBlock : t.resetEdit}</span>
+            </button>
+            {onDuplicate && (
+              <button
+                type="button"
+                onClick={() => onDuplicate(buildPayload())}
+                className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+              >
+                <Copy className="h-4 w-4" />
+                <span>{t.duplicateText}</span>
+              </button>
+            )}
+          </div>
 
           <button
             type="submit"
-            className="min-h-[44px] rounded-xl accent-bg px-6 py-2 text-sm font-semibold text-white"
+            className="min-h-[42px] rounded-xl accent-bg px-6 py-2 text-sm font-semibold text-white"
           >
             {t.applyEdit}
           </button>

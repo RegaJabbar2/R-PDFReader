@@ -18,6 +18,18 @@ export interface TranslationStrings {
   signedBadge: string;
   deleteFile: string;
   renameFile: string;
+  duplicateFile: string;
+  exportFile: string;
+  sortRecent: string;
+  sortName: string;
+  sortSize: string;
+  filterAll: string;
+  filterSigned: string;
+  selectMode: string;
+  cancelSelect: string;
+  deleteSelected: string;
+  clearAllFiles: string;
+  confirmClearAll: string;
   installApp: string;
   installIosTitle: string;
   installIosStep1: string;
@@ -37,6 +49,9 @@ export interface TranslationStrings {
   combineMoveUp: string;
   combineMoveDown: string;
   combineRemove: string;
+  pageRangeLabel: string;
+  pageRangePlaceholder: string;
+  addPageNumbers: string;
 
   // Settings
   settingsTitle: string;
@@ -57,8 +72,12 @@ export interface TranslationStrings {
   enterPinPrompt: string;
   pinMismatch: string;
   pinSaved: string;
+  defaultSignerName: string;
+  defaultSignerNamePlaceholder: string;
   storageSection: string;
   clearSavedSignatures: string;
+  clearAllRecentPdfs: string;
+  clearedRecentPdfs: string;
   restoreSampleDoc: string;
   themeIndigo: string;
   themeEmerald: string;
@@ -78,6 +97,10 @@ export interface TranslationStrings {
   filterDocumentBw: string;
   filterMagicColor: string;
   filterGrayscale: string;
+  brightnessLabel: string;
+  contrastLabel: string;
+  moveLeft: string;
+  moveRight: string;
   rotatePage: string;
   removePage: string;
   saveAsPdf: string;
@@ -114,15 +137,50 @@ export interface TranslationStrings {
   modeAnnotate: string;
   modePages: string;
 
+  // Watermark & Document Properties
+  watermarkButton: string;
+  watermarkTitle: string;
+  watermarkTextLabel: string;
+  watermarkPlaceholder: string;
+  watermarkOpacityLabel: string;
+  watermarkSizeLabel: string;
+  applyWatermark: string;
+  removeWatermark: string;
+  propertiesButton: string;
+  propertiesTitle: string;
+  docTitleLabel: string;
+  docAuthorLabel: string;
+  docSubjectLabel: string;
+  docKeywordsLabel: string;
+  saveProperties: string;
+  propertiesSavedNotice: string;
+
   // Edit Text
   editTextHint: string;
   addNewText: string;
+  tapPageToAddText: string;
   editTextElement: string;
+  editInline: string;
+  textStyleMore: string;
   textContent: string;
   fontSize: string;
+  fontFamily: string;
+  fontSans: string;
+  fontSerif: string;
+  fontMono: string;
   textColor: string;
+  backgroundFill: string;
+  bgTransparent: string;
+  bgWhite: string;
+  bgHighlight: string;
+  opacityLabel: string;
   bold: string;
   italic: string;
+  underline: string;
+  alignLeft: string;
+  alignCenter: string;
+  alignRight: string;
+  duplicateText: string;
   applyEdit: string;
   resetEdit: string;
   deleteTextBlock: string;
@@ -136,6 +194,7 @@ export interface TranslationStrings {
   signerName: string;
   signerNamePlaceholder: string;
   inkColor: string;
+  penThickness: string;
   clearCanvas: string;
   includeSecuritySeal: string;
   saveSignatureForReuse: string;
@@ -146,6 +205,7 @@ export interface TranslationStrings {
   wrongPin: string;
   signatureAppliedNotice: string;
   documentHashLabel: string;
+  deleteSavedSignature: string;
 
   // Draw & Annotate
   toolHighlight: string;
@@ -153,8 +213,17 @@ export interface TranslationStrings {
   toolRect: string;
   toolCircle: string;
   toolLine: string;
+  toolArrow: string;
+  toolCheckmark: string;
+  toolStamp: string;
   toolWhiteout: string;
   toolNote: string;
+  stampApproved: string;
+  stampConfidential: string;
+  stampDraft: string;
+  stampReviewed: string;
+  stampCustomPlaceholder: string;
+  tapToStampHint: string;
   notePrompt: string;
   strokeSize: string;
   clearDrawings: string;
@@ -165,8 +234,12 @@ export interface TranslationStrings {
   moveUp: string;
   moveDown: string;
   rotate90: string;
+  rotateLeft90: string;
+  duplicatePage: string;
   insertBlankPage: string;
   mergePdf: string;
+  extractPagesBtn: string;
+  extractedNotice: string;
   deletePage: string;
   deletePageShort: string;
   cannotDeleteLastPage: string;
@@ -190,6 +263,18 @@ const en: TranslationStrings = {
   signedBadge: 'Signed',
   deleteFile: 'Delete file',
   renameFile: 'Rename file',
+  duplicateFile: 'Duplicate file',
+  exportFile: 'Export file',
+  sortRecent: 'Recent',
+  sortName: 'Name',
+  sortSize: 'Size',
+  filterAll: 'All',
+  filterSigned: 'Signed',
+  selectMode: 'Select',
+  cancelSelect: 'Done',
+  deleteSelected: 'Delete Selected',
+  clearAllFiles: 'Clear All',
+  confirmClearAll: 'Confirm Clear All',
   installApp: 'Install App',
   installIosTitle: 'Install R-PDFReader',
   installIosStep1: 'Tap the Share button in your browser toolbar.',
@@ -197,7 +282,7 @@ const en: TranslationStrings = {
   close: 'Close',
 
   combineTitle: 'Combine PDF Files',
-  combineSubtitle: 'Select two or more PDF files, arrange their order, and merge them into a single PDF offline.',
+  combineSubtitle: 'Select two or more PDF files, set custom page ranges, and merge them into one PDF offline.',
   addFromDevice: 'Add PDFs from Device',
   addFromLibrary: 'Add from Recent PDFs',
   selectedForCombine: 'Files to Combine',
@@ -208,6 +293,9 @@ const en: TranslationStrings = {
   combineMoveUp: 'Move up',
   combineMoveDown: 'Move down',
   combineRemove: 'Remove',
+  pageRangeLabel: 'Pages',
+  pageRangePlaceholder: 'All (or 1-3, 5)',
+  addPageNumbers: 'Add page numbers in footer',
 
   settingsTitle: 'Settings',
   appearanceSection: 'Appearance',
@@ -227,8 +315,12 @@ const en: TranslationStrings = {
   enterPinPrompt: 'Enter a 4-digit PIN',
   pinMismatch: 'PIN must be 4 digits',
   pinSaved: 'Signing PIN saved locally',
+  defaultSignerName: 'Default Signer Name',
+  defaultSignerNamePlaceholder: 'Auto-fill when signing documents',
   storageSection: 'Offline Storage',
   clearSavedSignatures: 'Clear Saved Signatures',
+  clearAllRecentPdfs: 'Clear All Recent PDFs',
+  clearedRecentPdfs: 'All recent PDF files permanently deleted',
   restoreSampleDoc: 'Add Sample Editable PDF',
   themeIndigo: 'Indigo',
   themeEmerald: 'Emerald',
@@ -247,6 +339,10 @@ const en: TranslationStrings = {
   filterDocumentBw: 'B&W Crisp',
   filterMagicColor: 'Enhanced',
   filterGrayscale: 'Grayscale',
+  brightnessLabel: 'Brightness',
+  contrastLabel: 'Contrast',
+  moveLeft: 'Move earlier',
+  moveRight: 'Move later',
   rotatePage: 'Rotate',
   removePage: 'Remove',
   saveAsPdf: 'Save as PDF',
@@ -282,14 +378,48 @@ const en: TranslationStrings = {
   modeAnnotate: 'Annotate',
   modePages: 'Pages',
 
-  editTextHint: 'Tap any highlighted text block on the page to edit it, or add new text.',
+  watermarkButton: 'Watermark',
+  watermarkTitle: 'Document Watermark',
+  watermarkTextLabel: 'Watermark Text',
+  watermarkPlaceholder: 'e.g. CONFIDENTIAL or DRAFT',
+  watermarkOpacityLabel: 'Opacity',
+  watermarkSizeLabel: 'Font Size',
+  applyWatermark: 'Apply Watermark',
+  removeWatermark: 'Remove',
+  propertiesButton: 'Properties',
+  propertiesTitle: 'PDF Properties & Metadata',
+  docTitleLabel: 'Document Title',
+  docAuthorLabel: 'Author',
+  docSubjectLabel: 'Subject',
+  docKeywordsLabel: 'Keywords (comma separated)',
+  saveProperties: 'Update Metadata',
+  propertiesSavedNotice: 'Document metadata queued — tap Save to embed',
+
+  editTextHint: 'Drag any text to move it freely, tap to select, or double-tap to edit inline.',
   addNewText: 'Add Text',
-  editTextElement: 'Edit Text Element',
+  tapPageToAddText: 'Tap Page',
+  editTextElement: 'Advanced Text Style',
+  editInline: 'Edit',
+  textStyleMore: 'Style',
   textContent: 'Text Content',
   fontSize: 'Size (pt)',
+  fontFamily: 'Font',
+  fontSans: 'Sans',
+  fontSerif: 'Serif',
+  fontMono: 'Mono',
   textColor: 'Color',
+  backgroundFill: 'Box Fill',
+  bgTransparent: 'None',
+  bgWhite: 'White',
+  bgHighlight: 'Yellow',
+  opacityLabel: 'Opacity',
   bold: 'Bold',
   italic: 'Italic',
+  underline: 'Underline',
+  alignLeft: 'Align Left',
+  alignCenter: 'Align Center',
+  alignRight: 'Align Right',
+  duplicateText: 'Duplicate',
   applyEdit: 'Apply',
   resetEdit: 'Revert',
   deleteTextBlock: 'Remove',
@@ -302,35 +432,50 @@ const en: TranslationStrings = {
   signerName: 'Signer Full Name',
   signerNamePlaceholder: 'e.g. Azad Mohammed',
   inkColor: 'Ink Color',
+  penThickness: 'Pen Width',
   clearCanvas: 'Clear',
   includeSecuritySeal: 'Embed SHA-256 verification stamp & timestamp',
   saveSignatureForReuse: 'Save signature for future documents',
   placeSignature: 'Place Signature on Page',
-  tapPageToPlaceSignature: 'Tap anywhere on the PDF page to stamp your signature',
+  tapPageToPlaceSignature: 'Tap anywhere on the PDF page to stamp your signature (drag placed signatures to adjust)',
   securityPinRequired: 'Enter Signing PIN to Unlock',
   unlockAndSign: 'Unlock',
   wrongPin: 'Incorrect 4-digit PIN',
   signatureAppliedNotice: 'Signature placed with local verification metadata',
   documentHashLabel: 'SHA-256 Digest',
+  deleteSavedSignature: 'Delete saved signature',
 
   toolHighlight: 'Highlight',
   toolPen: 'Freehand',
   toolRect: 'Rectangle',
   toolCircle: 'Circle',
   toolLine: 'Line',
+  toolArrow: 'Arrow',
+  toolCheckmark: 'Check',
+  toolStamp: 'Stamp',
   toolWhiteout: 'Eraser',
   toolNote: 'Note',
+  stampApproved: 'APPROVED',
+  stampConfidential: 'CONFIDENTIAL',
+  stampDraft: 'DRAFT',
+  stampReviewed: 'REVIEWED',
+  stampCustomPlaceholder: 'Custom stamp text...',
+  tapToStampHint: 'Tap anywhere on page to place',
   notePrompt: 'Enter sticky note text:',
   strokeSize: 'Stroke',
   clearDrawings: 'Clear Drawings',
-  drawHint: 'Drag directly on any PDF page to draw freehand, lines, or shapes.',
+  drawHint: 'Drag directly on any PDF page to draw freehand, arrows, or shapes.',
 
   organizePagesTitle: 'Organize & Delete Pages',
   moveUp: 'Move Up',
   moveDown: 'Move Down',
-  rotate90: 'Rotate 90°',
+  rotate90: 'Rotate Right 90°',
+  rotateLeft90: 'Rotate Left 90°',
+  duplicatePage: 'Duplicate Page',
   insertBlankPage: 'Add Blank Page',
   mergePdf: 'Merge PDF',
+  extractPagesBtn: 'Extract Selected',
+  extractedNotice: 'Extracted selected pages to a new PDF',
   deletePage: 'Delete Page',
   deletePageShort: 'Delete Page',
   cannotDeleteLastPage: 'Cannot delete the only remaining page',
@@ -354,6 +499,18 @@ const ku: TranslationStrings = {
   signedBadge: 'واژۆکراو',
   deleteFile: 'سڕینەوەی فایل',
   renameFile: 'گۆڕینی ناو',
+  duplicateFile: 'لەبەرگرتنەوەی فایل',
+  exportFile: 'داگرتنی فایل',
+  sortRecent: 'نوێترین',
+  sortName: 'ناو',
+  sortSize: 'قەبارە',
+  filterAll: 'هەمووی',
+  filterSigned: 'واژۆکراو',
+  selectMode: 'هەڵبژاردن',
+  cancelSelect: 'تەواو',
+  deleteSelected: 'سڕینەوەی دیاریکراوەکان',
+  clearAllFiles: 'سڕینەوەی هەمووی',
+  confirmClearAll: 'دڵنیایت لە سڕینەوەی هەمووی؟',
   installApp: 'دامەزراندنی ئەپ',
   installIosTitle: 'دامەزراندنی R-PDFReader',
   installIosStep1: 'پەنجە بنێ بە دوگمەی Share لە وێبگەڕەکەت.',
@@ -361,7 +518,7 @@ const ku: TranslationStrings = {
   close: 'داخستن',
 
   combineTitle: 'تێکەڵکردنی فایلە PDFەکان',
-  combineSubtitle: 'دوو یان زیاتر لە فایلە PDFەکان هەڵبژێرە و بە ڕیزبەندی تێکەڵیان بکە بۆ یەک PDF.',
+  combineSubtitle: 'دوو یان زیاتر لە فایلە PDFەکان هەڵبژێرە، مەودای لاپەڕەکان دیاری بکە و تێکەڵیان بکە.',
   addFromDevice: 'زیادکردنی PDF لە ئامێر',
   addFromLibrary: 'زیادکردن لە دوایین فایلەکان',
   selectedForCombine: 'فایلە هەڵبژێردراوەکان',
@@ -372,6 +529,9 @@ const ku: TranslationStrings = {
   combineMoveUp: 'بۆ سەرەوە',
   combineMoveDown: 'بۆ خوارەوە',
   combineRemove: 'لابردن',
+  pageRangeLabel: 'لاپەڕەکان',
+  pageRangePlaceholder: 'هەمووی (یان 1-3, 5)',
+  addPageNumbers: 'دانانی ژمارەی لاپەڕە لە خوارەوە',
 
   settingsTitle: 'ڕێکخستنەکان',
   appearanceSection: 'ڕووکار',
@@ -391,8 +551,12 @@ const ku: TranslationStrings = {
   enterPinPrompt: 'کۆدێکی ٤ ژمارەیی بنووسە',
   pinMismatch: 'کۆدەکە دەبێت ٤ ژمارە بێت',
   pinSaved: 'کۆدی واژۆکردن بە سەرکەوتوویی پاشەکەوتکرا',
+  defaultSignerName: 'ناوی بنەڕەتی واژۆکار',
+  defaultSignerNamePlaceholder: 'پڕکردنەوەی خۆکار لە کاتی واژۆکردن',
   storageSection: 'بیرگەی ناوخۆیی',
   clearSavedSignatures: 'سڕینەوەی واژۆ پاشەکەوتکراوەکان',
+  clearAllRecentPdfs: 'سڕینەوەی هەموو PDFە دوایینەکان',
+  clearedRecentPdfs: 'هەموو فایلە PDFە دوایینەکان بەتەواوی سڕانەوە',
   restoreSampleDoc: 'زیادکردنی نموونەی PDF',
   themeIndigo: 'نیلی',
   themeEmerald: 'زومڕوتی',
@@ -411,6 +575,10 @@ const ku: TranslationStrings = {
   filterDocumentBw: 'ڕەش و سپی ڕوون',
   filterMagicColor: 'باشترکراو',
   filterGrayscale: 'خۆڵەمێشی',
+  brightnessLabel: 'ڕووناکی',
+  contrastLabel: 'کۆنتراست',
+  moveLeft: 'بۆ پێشەوە',
+  moveRight: 'بۆ دواوە',
   rotatePage: 'سوڕاندن',
   removePage: 'لابردن',
   saveAsPdf: 'پاشەکەوتکردن وەک PDF',
@@ -446,14 +614,48 @@ const ku: TranslationStrings = {
   modeAnnotate: 'تێبینی',
   modePages: 'لاپەڕەکان',
 
-  editTextHint: 'پەنجە بنێ بە هەر دەقێکی دیاریکراودا بۆ دەستکاریکردنی یان دەقی نوێ زیاد بکە.',
+  watermarkButton: 'نیشانەی ئاوی',
+  watermarkTitle: 'نیشانەی ئاوی بەڵگەنامە',
+  watermarkTextLabel: 'دەقی نیشانەی ئاوی',
+  watermarkPlaceholder: 'نموونە: نهێنی یان ڕەشنووس',
+  watermarkOpacityLabel: 'ڕوونی',
+  watermarkSizeLabel: 'قەبارەی فۆنت',
+  applyWatermark: 'جێبەجێکردن',
+  removeWatermark: 'لابردن',
+  propertiesButton: 'زانیاری',
+  propertiesTitle: 'تایبەتمەندییەکانی PDF',
+  docTitleLabel: 'ناونیشانی بەڵگەنامە',
+  docAuthorLabel: 'نووسەر',
+  docSubjectLabel: 'بابەت',
+  docKeywordsLabel: 'کلیلەوشەکان (بە کۆما جیاکراوە)',
+  saveProperties: 'نوێکردنەوەی زانیاری',
+  propertiesSavedNotice: 'زانیاری بەڵگەنامە ئامادەکرا — Save دابگرە بۆ جێگیرکردن',
+
+  editTextHint: 'هەر دەقێک ڕابکێشە بۆ گواستنەوەی، پەنجەی لێبدە بۆ هەڵبژاردن، یان دوو جار پەنجەی لێبدە بۆ دەستکاری.',
   addNewText: 'زیادکردنی دەق',
-  editTextElement: 'دەستکاریکردنی دەق',
+  tapPageToAddText: 'پەنجە لە لاپەڕە',
+  editTextElement: 'ڕێکخستنی پێشکەوتووی دەق',
+  editInline: 'دەستکاری',
+  textStyleMore: 'شێواز',
   textContent: 'ناوەڕۆکی دەق',
   fontSize: 'قەبارە',
+  fontFamily: 'جۆری فۆنت',
+  fontSans: 'ئاسایی',
+  fontSerif: 'سێریف',
+  fontMono: 'مۆنۆ',
   textColor: 'ڕەنگ',
+  backgroundFill: 'پاشبنەما',
+  bgTransparent: 'بێ ڕەنگ',
+  bgWhite: 'سپی',
+  bgHighlight: 'زەرد',
+  opacityLabel: 'ڕوونی',
   bold: 'تۆخ',
   italic: 'لار',
+  underline: 'ژێرهێڵ',
+  alignLeft: 'لای چەپ',
+  alignCenter: 'ناوەڕاست',
+  alignRight: 'لای ڕاست',
+  duplicateText: 'لەبەرگرتنەوە',
   applyEdit: 'جێبەجێکردن',
   resetEdit: 'گەڕاندنەوە',
   deleteTextBlock: 'سڕینەوە',
@@ -466,35 +668,50 @@ const ku: TranslationStrings = {
   signerName: 'ناوی تەواوی واژۆکار',
   signerNamePlaceholder: 'نموونە: ئازاد محەمەد',
   inkColor: 'ڕەنگی مەرەکەب',
+  penThickness: 'ئەستووری قەڵەم',
   clearCanvas: 'سڕینەوە',
   includeSecuritySeal: 'دانانی مۆری دڵنیایی SHA-256 و کات',
   saveSignatureForReuse: 'پاشەکەوتکردنی واژۆ بۆ جاری داهاتوو',
   placeSignature: 'دانانی واژۆ لەسەر لاپەڕە',
-  tapPageToPlaceSignature: 'پەنجە بنێ بە هەر شوێنێکی لاپەڕەکەدا بۆ دانانی واژۆ',
+  tapPageToPlaceSignature: 'پەنجە بنێ بە هەر شوێنێکی لاپەڕەکەدا بۆ دانانی واژۆ (دەتوانیت ڕایبکێشیت)',
   securityPinRequired: 'کۆدی واژۆ بنووسە بۆ کردنەوە',
   unlockAndSign: 'کردنەوە',
   wrongPin: 'کۆدی ٤ ژمارەیی هەڵەیە',
   signatureAppliedNotice: 'واژۆ بە مۆری دڵنیایی ناوخۆییەوە دانرا',
   documentHashLabel: 'پەنجەمۆری SHA-256',
+  deleteSavedSignature: 'سڕینەوەی واژۆی پاشەکەوتکراو',
 
   toolHighlight: 'دیاریکردن',
   toolPen: 'قەڵەمی ئازاد',
   toolRect: 'چوارگۆشە',
   toolCircle: 'بازنە',
   toolLine: 'هێڵ',
+  toolArrow: 'تیر',
+  toolCheckmark: 'نیشانەی ڕاست',
+  toolStamp: 'مۆر',
   toolWhiteout: 'سڕینەوە',
   toolNote: 'تێبینی',
+  stampApproved: 'APPROVED',
+  stampConfidential: 'CONFIDENTIAL',
+  stampDraft: 'DRAFT',
+  stampReviewed: 'REVIEWED',
+  stampCustomPlaceholder: 'دەقی مۆری تایبەت...',
+  tapToStampHint: 'پەنجە لە لاپەڕەکە بدە بۆ دانان',
   notePrompt: 'دەقی تێبینی بنووسە:',
   strokeSize: 'ئەستووری',
   clearDrawings: 'سڕینەوەی کێشانەکان',
-  drawHint: 'پەنجە بهێنە بەسەر لاپەڕەکەدا بۆ کێشانی ئازاد، هێڵ، یان شێوەکان.',
+  drawHint: 'پەنجە بهێنە بەسەر لاپەڕەکەدا بۆ کێشانی ئازاد، تیر، یان شێوەکان.',
 
   organizePagesTitle: 'ڕێکخستن و سڕینەوەی لاپەڕەکان',
   moveUp: 'بۆ سەرەوە',
   moveDown: 'بۆ خوارەوە',
-  rotate90: 'سوڕاندن ٩٠°',
+  rotate90: 'سوڕاندن بۆ ڕاست ٩٠°',
+  rotateLeft90: 'سوڕاندن بۆ چەپ ٩٠°',
+  duplicatePage: 'لەبەرگرتنەوەی لاپەڕە',
   insertBlankPage: 'لاپەڕەی بەتاڵ',
   mergePdf: 'تێکەڵکردنی PDF',
+  extractPagesBtn: 'جیاکردنەوەی دیاریکراو',
+  extractedNotice: 'لاپەڕە دیاریکراوەکان جیاکرانەوە بۆ PDFیەکی نوێ',
   deletePage: 'سڕینەوەی لاپەڕە',
   deletePageShort: 'سڕینەوەی لاپەڕە',
   cannotDeleteLastPage: 'ناتوانرێت تاکە لاپەڕەی ماوە بسڕدرێتەوە',

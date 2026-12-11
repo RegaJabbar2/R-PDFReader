@@ -1,17 +1,28 @@
 import * as pdfjsLib from 'pdfjs-dist';
+import pdfWorkerRaw from 'pdfjs-dist/build/pdf.worker.min.mjs?raw';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import {degrees, PDFDocument, rgb, StandardFonts} from 'pdf-lib';
 import type {
   ExtractedTextItem,
   PageOperationState,
   PdfAnnotation,
+  PdfMetadataInfo,
   PlacedSignature,
   ScanFilter,
   ScannedPage,
+  TextAlign,
   TextEditOverlay,
+  TextFontFamily,
+  WatermarkConfig,
 } from '../types/pdf';
+import {calculatePdfLineBaselineY} from './pdfGeometry';
 
-pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
+if (typeof window !== 'undefined' && typeof Blob !== 'undefined' && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+  const workerBlob = new Blob([pdfWorkerRaw], {type: 'text/javascript'});
+  pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(workerBlob);
+} else {
+  pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
+}
 
 export interface ParsedPdfPage {
   pageIndex: number;
@@ -34,7 +45,6 @@ export async function computeSha256Hex(bytes: Uint8Array | ArrayBuffer): Promise
       .map((b) => b.toString(16).padStart(2, '0'))
       .join('');
   }
-  // Fallback deterministic checksum if subtle is unavailable
   const view = new Uint8Array(buffer);
   let acc = 0x811c9dc5;
   for (let i = 0; i < view.length; i++) {
@@ -42,6 +52,20 @@ export async function computeSha256Hex(bytes: Uint8Array | ArrayBuffer): Promise
     acc = Math.imul(acc, 0x01000193);
   }
   return (acc >>> 0).toString(16).padStart(16, '0');
+}
+
+export async function readPdfMetadata(data: ArrayBuffer): Promise<PdfMetadataInfo> {
+  try {
+    const doc = await PDFDocument.load(data.slice(0), {ignoreEncryption: true});
+    return {
+      title: doc.getTitle() ?? '',
+      author: doc.getAuthor() ?? '',
+      subject: doc.getSubject() ?? '',
+      keywords: doc.getKeywords() ?? '',
+    };
+  } catch {
+    return {title: '', author: '', subject: '', keywords: ''};
+  }
 }
 
 export async function loadPdfForViewing(data: ArrayBuffer): Promise<ParsedPdfResult> {
@@ -84,14 +108,13 @@ export async function loadPdfForViewing(data: ArrayBuffer): Promise<ParsedPdfRes
         x,
         y: topY,
         w: Math.max(8, item.width || item.str.length * fontHeight * 0.5),
-        h: Math.max(10, fontHeight * 1.18),
-        fontSizePt: Math.max(7, Math.min(48, Math.round(fontHeight))),
+        h: Math.max(8, fontHeight * 1.18),
+        fontSizePt: Math.max(7, Math.min(72, Math.round(fontHeight * 10) / 10)),
         isBold: fontName.includes('bold') || fontName.includes('black'),
         isItalic: fontName.includes('italic') || fontName.includes('oblique'),
       });
     }
 
-    // Group adjacent spans on the same horizontal line into natural editable phrases
     rawSpans.sort((a, b) => (Math.abs(a.y - b.y) < 4 ? a.x - b.x : a.y - b.y));
     const merged: RawSpan[] = [];
     for (const span of rawSpans) {
@@ -195,42 +218,95 @@ function isWinAnsiSafe(text: string): boolean {
   return true;
 }
 
-function renderUnicodeTextToPngBytes(
-  text: string,
-  fontSizePt: number,
-  color: string,
-  bold: boolean,
-  italic: boolean,
-): {bytes: Uint8Array; widthPt: number; heightPt: number} {
+function renderUnicodeTextToPngBytes(params: {
+  text: string;
+  fontSizePt: number;
+  color: string;
+  bold: boolean;
+  italic: boolean;
+  underline?: boolean;
+  fontFamily?: TextFontFamily;
+  align?: TextAlign;
+  minWidthPt?: number;
+  opacity?: number;
+}): {bytes: Uint8Array; widthPt: number; heightPt: number} {
+  const {
+    text,
+    fontSizePt,
+    color,
+    bold,
+    italic,
+    underline = false,
+    fontFamily = 'sans',
+    align = 'left',
+    minWidthPt = 40,
+    opacity = 1,
+  } = params;
   const scale = 3;
   const canvas = document.createElement('canvas');
   const ctx = canvas.getContext('2d');
   if (!ctx) {
-    return {bytes: new Uint8Array(), widthPt: 60, heightPt: fontSizePt * 1.4};
+    return {bytes: new Uint8Array(), widthPt: 60, heightPt: fontSizePt * 1.2};
   }
+  const familyCss =
+    fontFamily === 'serif'
+      ? 'Georgia, "Times New Roman", "Noto Sans Arabic", serif'
+      : fontFamily === 'mono'
+      ? '"Courier New", Courier, monospace'
+      : '"Plus Jakarta Sans", "Noto Sans Arabic", system-ui, sans-serif';
   const fontStyle = `${italic ? 'italic ' : ''}${bold ? '700 ' : '400 '}${
     fontSizePt * scale
-  }px "Plus Jakarta Sans", "Noto Sans Arabic", system-ui, sans-serif`;
+  }px ${familyCss}`;
+
+  const lines = (text || ' ').split('\n');
   ctx.font = fontStyle;
-  const metrics = ctx.measureText(text || ' ');
-  const widthPx = Math.max(24, Math.ceil(metrics.width + 12));
-  const heightPx = Math.ceil(fontSizePt * 1.45 * scale);
+  let maxLineWidthPx = minWidthPt * scale;
+  for (const line of lines) {
+    maxLineWidthPx = Math.max(maxLineWidthPx, Math.ceil(ctx.measureText(line || ' ').width + 8));
+  }
+
+  const lineHeightPx = fontSizePt * 1.2 * scale;
+  const widthPx = Math.max(24, Math.ceil(maxLineWidthPx));
+  const heightPx = Math.max(Math.ceil(lineHeightPx * lines.length), Math.ceil(fontSizePt * 1.2 * scale));
   canvas.width = widthPx;
   canvas.height = heightPx;
 
   ctx.font = fontStyle;
+  ctx.globalAlpha = Math.max(0.1, Math.min(1, opacity));
   ctx.fillStyle = color;
-  ctx.textBaseline = 'middle';
+  ctx.strokeStyle = color;
+  ctx.textBaseline = 'alphabetic';
+
   const hasRtl = /[\u0600-\u06FF\u0750-\u077F]/.test(text);
-  if (hasRtl) {
-    ctx.direction = 'rtl';
-    ctx.textAlign = 'right';
-    ctx.fillText(text, widthPx - 4, heightPx / 2);
-  } else {
-    ctx.direction = 'ltr';
-    ctx.textAlign = 'left';
-    ctx.fillText(text, 4, heightPx / 2);
-  }
+
+  lines.forEach((line, idx) => {
+    const baselinePx = fontSizePt * 0.85 * scale + idx * lineHeightPx;
+    const effectiveAlign = hasRtl && align === 'left' ? 'right' : align;
+    ctx.direction = hasRtl ? 'rtl' : 'ltr';
+    ctx.textAlign = effectiveAlign;
+    const drawX =
+      effectiveAlign === 'center'
+        ? widthPx / 2
+        : effectiveAlign === 'right'
+        ? widthPx - 2
+        : 2;
+    ctx.fillText(line, drawX, baselinePx);
+
+    if (underline && line.trim()) {
+      const m = ctx.measureText(line);
+      const uStart =
+        effectiveAlign === 'center'
+          ? drawX - m.width / 2
+          : effectiveAlign === 'right'
+          ? drawX - m.width
+          : drawX;
+      ctx.lineWidth = Math.max(1.5, fontSizePt * 0.06 * scale);
+      ctx.beginPath();
+      ctx.moveTo(uStart, baselinePx + fontSizePt * 0.12 * scale);
+      ctx.lineTo(uStart + m.width, baselinePx + fontSizePt * 0.12 * scale);
+      ctx.stroke();
+    }
+  });
 
   const dataUrl = canvas.toDataURL('image/png');
   const base64 = dataUrl.split(',')[1] || '';
@@ -259,6 +335,8 @@ export async function savePdfWithEdits(params: {
   annotations: PdfAnnotation[];
   signatures: PlacedSignature[];
   pageOps: PageOperationState;
+  watermark?: WatermarkConfig | null;
+  metadata?: Partial<PdfMetadataInfo>;
   title?: string;
 }): Promise<{bytes: Uint8Array; sha256: string; pageCount: number}> {
   const srcDoc = await PDFDocument.load(params.originalBytes.slice(0));
@@ -268,6 +346,35 @@ export async function savePdfWithEdits(params: {
   const fontBold = await outDoc.embedFont(StandardFonts.HelveticaBold);
   const fontItalic = await outDoc.embedFont(StandardFonts.HelveticaOblique);
   const fontBoldItalic = await outDoc.embedFont(StandardFonts.HelveticaBoldOblique);
+
+  const serifRegular = await outDoc.embedFont(StandardFonts.TimesRoman);
+  const serifBold = await outDoc.embedFont(StandardFonts.TimesRomanBold);
+  const serifItalic = await outDoc.embedFont(StandardFonts.TimesRomanItalic);
+  const serifBoldItalic = await outDoc.embedFont(StandardFonts.TimesRomanBoldItalic);
+
+  const monoRegular = await outDoc.embedFont(StandardFonts.Courier);
+  const monoBold = await outDoc.embedFont(StandardFonts.CourierBold);
+  const monoItalic = await outDoc.embedFont(StandardFonts.CourierOblique);
+  const monoBoldItalic = await outDoc.embedFont(StandardFonts.CourierBoldOblique);
+
+  const pickStandardFont = (family: TextFontFamily | undefined, bold: boolean, italic: boolean) => {
+    if (family === 'serif') {
+      if (bold && italic) return serifBoldItalic;
+      if (bold) return serifBold;
+      if (italic) return serifItalic;
+      return serifRegular;
+    }
+    if (family === 'mono') {
+      if (bold && italic) return monoBoldItalic;
+      if (bold) return monoBold;
+      if (italic) return monoItalic;
+      return monoRegular;
+    }
+    if (bold && italic) return fontBoldItalic;
+    if (bold) return fontBold;
+    if (italic) return fontItalic;
+    return fontRegular;
+  };
 
   // Build ordered pages (applying reorder, blank insertion, deletion, and rotation)
   const indexToOutputPagePos = new Map<number, number>();
@@ -299,54 +406,95 @@ export async function savePdfWithEdits(params: {
     return outPages[0];
   };
 
-  // 1. Apply Text Edits
+  // 1. Apply Text Edits (mask original coordinates first, then draw at current moved coordinates)
   for (const edit of params.textEdits) {
     const page = resolveOutPage(edit.pageIndex);
     if (!page) continue;
     const {width, height} = page.getSize();
-    const x = edit.xRatio * width;
-    const topY = edit.yRatio * height;
-    const boxW = edit.widthRatio * width;
-    const boxH = edit.heightRatio * height;
-    const pdfY = height - topY - boxH;
 
     if (edit.coverBackground) {
+      const covX = (edit.coverXRatio ?? edit.xRatio) * width;
+      const covTopY = (edit.coverYRatio ?? edit.yRatio) * height;
+      const covW = (edit.coverWidthRatio ?? edit.widthRatio) * width;
+      const covH = (edit.coverHeightRatio ?? edit.heightRatio) * height;
+      const covPdfY = height - covTopY - covH;
       page.drawRectangle({
-        x: Math.max(0, x - 2),
-        y: Math.max(0, pdfY - 2),
-        width: boxW + 6,
-        height: boxH + 4,
+        x: Math.max(0, covX - 1.5),
+        y: Math.max(0, covPdfY - 1.5),
+        width: covW + 4,
+        height: covH + 3,
         color: rgb(1, 1, 1),
       });
     }
 
     if (!edit.text.trim()) continue;
+
+    const x = edit.xRatio * width;
+    const topY = edit.yRatio * height;
+    const boxW = Math.max(20, edit.widthRatio * width);
+    const lines = edit.text.split('\n');
+    const lineHeightPt = edit.fontSizePt * 1.2;
+    const totalTextH = Math.max(edit.heightRatio * height, lines.length * lineHeightPt);
+    const opacity = Math.max(0.15, Math.min(1, edit.opacity ?? 1));
+
+    if (edit.backgroundColor && edit.backgroundColor !== 'transparent') {
+      const bg = hexToRgbTuple(edit.backgroundColor);
+      page.drawRectangle({
+        x: Math.max(0, x - 2),
+        y: Math.max(0, height - topY - totalTextH - 2),
+        width: boxW + 4,
+        height: totalTextH + 4,
+        color: rgb(bg.r, bg.g, bg.b),
+        opacity,
+      });
+    }
+
     const {r, g, b} = hexToRgbTuple(edit.color);
+    const align = edit.align ?? 'left';
 
     if (isWinAnsiSafe(edit.text)) {
-      const chosenFont =
-        edit.bold && edit.italic
-          ? fontBoldItalic
-          : edit.bold
-          ? fontBold
-          : edit.italic
-          ? fontItalic
-          : fontRegular;
-      page.drawText(edit.text, {
-        x,
-        y: height - topY - edit.fontSizePt * 0.92,
-        size: edit.fontSizePt,
-        font: chosenFont,
-        color: rgb(r, g, b),
+      const chosenFont = pickStandardFont(edit.fontFamily, edit.bold, edit.italic);
+      lines.forEach((line, lineIdx) => {
+        if (!line) return;
+        const lineWidth = chosenFont.widthOfTextAtSize(line, edit.fontSizePt);
+        const lineX =
+          align === 'center'
+            ? x + Math.max(0, (boxW - lineWidth) / 2)
+            : align === 'right'
+            ? x + Math.max(0, boxW - lineWidth)
+            : x;
+        const baselineY = calculatePdfLineBaselineY(height, edit.yRatio, edit.fontSizePt, lineIdx, 1.2);
+        page.drawText(line, {
+          x: lineX,
+          y: baselineY,
+          size: edit.fontSizePt,
+          font: chosenFont,
+          color: rgb(r, g, b),
+          opacity,
+        });
+        if (edit.underline) {
+          page.drawLine({
+            start: {x: lineX, y: baselineY - edit.fontSizePt * 0.12},
+            end: {x: lineX + lineWidth, y: baselineY - edit.fontSizePt * 0.12},
+            thickness: Math.max(0.6, edit.fontSizePt * 0.06),
+            color: rgb(r, g, b),
+            opacity,
+          });
+        }
       });
     } else {
-      const rendered = renderUnicodeTextToPngBytes(
-        edit.text,
-        edit.fontSizePt,
-        edit.color,
-        edit.bold,
-        edit.italic,
-      );
+      const rendered = renderUnicodeTextToPngBytes({
+        text: edit.text,
+        fontSizePt: edit.fontSizePt,
+        color: edit.color,
+        bold: edit.bold,
+        italic: edit.italic,
+        underline: edit.underline,
+        fontFamily: edit.fontFamily,
+        align,
+        minWidthPt: boxW,
+        opacity,
+      });
       if (rendered.bytes.length > 0) {
         const pngImg = await outDoc.embedPng(rendered.bytes);
         page.drawImage(pngImg, {
@@ -359,7 +507,7 @@ export async function savePdfWithEdits(params: {
     }
   }
 
-  // 2. Apply Annotations
+  // 2. Apply Annotations (including arrow, checkmark, stamp)
   for (const ann of params.annotations) {
     const page = resolveOutPage(ann.pageIndex);
     if (!page) continue;
@@ -412,6 +560,36 @@ export async function savePdfWithEdits(params: {
         thickness: Math.max(1.5, ann.strokeWidth),
         color: rgb(r, g, b),
       });
+    } else if (ann.type === 'arrow' && ann.points && ann.points.length >= 2) {
+      const p1 = ann.points[0];
+      const p2 = ann.points[ann.points.length - 1];
+      const sx = p1.x * width;
+      const sy = height - p1.y * height;
+      const ex = p2.x * width;
+      const ey = height - p2.y * height;
+      const thick = Math.max(1.8, ann.strokeWidth);
+      page.drawLine({
+        start: {x: sx, y: sy},
+        end: {x: ex, y: ey},
+        thickness: thick,
+        color: rgb(r, g, b),
+      });
+      const angle = Math.atan2(ey - sy, ex - sx);
+      const headLen = Math.max(10, thick * 3.5);
+      const a1 = angle + Math.PI * 0.82;
+      const a2 = angle - Math.PI * 0.82;
+      page.drawLine({
+        start: {x: ex, y: ey},
+        end: {x: ex + Math.cos(a1) * headLen, y: ey + Math.sin(a1) * headLen},
+        thickness: thick,
+        color: rgb(r, g, b),
+      });
+      page.drawLine({
+        start: {x: ex, y: ey},
+        end: {x: ex + Math.cos(a2) * headLen, y: ey + Math.sin(a2) * headLen},
+        thickness: thick,
+        color: rgb(r, g, b),
+      });
     } else if (ann.type === 'pen' && ann.points && ann.points.length > 1) {
       for (let i = 1; i < ann.points.length; i++) {
         const prev = ann.points[i - 1];
@@ -423,6 +601,49 @@ export async function savePdfWithEdits(params: {
           color: rgb(r, g, b),
         });
       }
+    } else if (ann.type === 'checkmark') {
+      const cx = ann.xRatio * width;
+      const cy = height - (ann.yRatio + ann.heightRatio) * height;
+      const cw = Math.max(14, ann.widthRatio * width);
+      const ch = Math.max(14, ann.heightRatio * height);
+      const thick = Math.max(2, ann.strokeWidth);
+      page.drawLine({
+        start: {x: cx + cw * 0.12, y: cy + ch * 0.45},
+        end: {x: cx + cw * 0.42, y: cy + ch * 0.16},
+        thickness: thick,
+        color: rgb(r, g, b),
+      });
+      page.drawLine({
+        start: {x: cx + cw * 0.42, y: cy + ch * 0.16},
+        end: {x: cx + cw * 0.9, y: cy + ch * 0.85},
+        thickness: thick,
+        color: rgb(r, g, b),
+      });
+    } else if (ann.type === 'stamp' && ann.stampText) {
+      const sx = ann.xRatio * width;
+      const sw = Math.max(96, ann.widthRatio * width);
+      const sh = Math.max(26, ann.heightRatio * height);
+      const sy = height - ann.yRatio * height - sh;
+      page.drawRectangle({
+        x: sx,
+        y: sy,
+        width: sw,
+        height: sh,
+        color: rgb(r, g, b),
+        opacity: 0.08,
+        borderColor: rgb(r, g, b),
+        borderWidth: 2,
+      });
+      const label = isWinAnsiSafe(ann.stampText) ? ann.stampText.toUpperCase() : 'STAMP';
+      const fontSize = Math.max(9, Math.min(15, sh * 0.45));
+      const tw = fontBold.widthOfTextAtSize(label, fontSize);
+      page.drawText(label, {
+        x: sx + Math.max(6, (sw - tw) / 2),
+        y: sy + (sh - fontSize * 0.72) / 2,
+        size: fontSize,
+        font: fontBold,
+        color: rgb(r, g, b),
+      });
     } else if (ann.type === 'note' && ann.noteText) {
       const nx = ann.xRatio * width;
       const ny = height - ann.yRatio * height - 22;
@@ -476,17 +697,105 @@ export async function savePdfWithEdits(params: {
     }
   }
 
-  if (params.title) outDoc.setTitle(params.title);
+  // 4. Optional Watermark across all pages
+  if (params.watermark && params.watermark.text.trim()) {
+    const wmText = params.watermark.text.trim();
+    const {r, g, b} = hexToRgbTuple(params.watermark.color || '#64748b');
+    const wmOpacity = Math.max(0.06, Math.min(0.6, params.watermark.opacity || 0.18));
+    const wmSize = Math.max(18, Math.min(84, params.watermark.fontSizePt || 44));
+    for (const page of outPages) {
+      const {width, height} = page.getSize();
+      if (isWinAnsiSafe(wmText)) {
+        const textWidth = fontBold.widthOfTextAtSize(wmText, wmSize);
+        page.drawText(wmText, {
+          x: width / 2 - textWidth * 0.35,
+          y: height / 2 - textWidth * 0.35,
+          size: wmSize,
+          font: fontBold,
+          color: rgb(r, g, b),
+          opacity: wmOpacity,
+          rotate: degrees(42),
+        });
+      } else {
+        const rendered = renderUnicodeTextToPngBytes({
+          text: wmText,
+          fontSizePt: wmSize,
+          color: params.watermark.color || '#64748b',
+          bold: true,
+          italic: false,
+          opacity: wmOpacity,
+        });
+        if (rendered.bytes.length > 0) {
+          const png = await outDoc.embedPng(rendered.bytes);
+          page.drawImage(png, {
+            x: (width - rendered.widthPt) / 2,
+            y: (height - rendered.heightPt) / 2,
+            width: rendered.widthPt,
+            height: rendered.heightPt,
+            rotate: degrees(35),
+          });
+        }
+      }
+    }
+  }
+
+  const finalTitle = params.metadata?.title?.trim() || params.title;
+  if (finalTitle) outDoc.setTitle(finalTitle);
+  if (params.metadata?.subject?.trim()) outDoc.setSubject(params.metadata.subject.trim());
+  if (params.metadata?.keywords?.trim()) {
+    outDoc.setKeywords(
+      params.metadata.keywords
+        .split(',')
+        .map((k) => k.trim())
+        .filter(Boolean),
+    );
+  }
   outDoc.setProducer('R-PDFReader v0.1.0');
-  if (params.signatures.length > 0) {
+  if (params.metadata?.author?.trim()) {
+    outDoc.setAuthor(params.metadata.author.trim());
+  } else if (params.signatures.length > 0) {
     const signers = params.signatures.map((s) => s.signerName).join(', ');
     outDoc.setAuthor(signers);
-    outDoc.setKeywords(['digitally-signed-offline', 'kagaz-pdf']);
+    if (!params.metadata?.keywords?.trim()) {
+      outDoc.setKeywords(['digitally-signed-offline', 'r-pdfreader']);
+    }
   }
 
   const savedBytes = await outDoc.save();
   const sha256 = await computeSha256Hex(savedBytes);
   return {bytes: savedBytes, sha256, pageCount: outDoc.getPageCount()};
+}
+
+export async function extractPagesToPdf(
+  sourceBytes: ArrayBuffer,
+  selectedPositions: number[],
+  pageOps: PageOperationState,
+  title: string,
+): Promise<{bytes: Uint8Array; sha256: string; pageCount: number}> {
+  const srcDoc = await PDFDocument.load(sourceBytes.slice(0));
+  const outDoc = await PDFDocument.create();
+  for (const pos of selectedPositions) {
+    const origIdx = pageOps.pageOrder[pos];
+    if (origIdx === undefined) continue;
+    let page;
+    if (origIdx === -1) {
+      page = outDoc.addPage([595.28, 841.89]);
+    } else if (origIdx >= 0 && origIdx < srcDoc.getPageCount()) {
+      const [copied] = await outDoc.copyPages(srcDoc, [origIdx]);
+      page = outDoc.addPage(copied);
+    } else {
+      continue;
+    }
+    const extraRot = pageOps.rotations[pos] ?? 0;
+    if (extraRot !== 0) {
+      page.setRotation(degrees((page.getRotation().angle + extraRot) % 360));
+    }
+  }
+  outDoc.setTitle(title);
+  outDoc.setProducer('R-PDFReader v0.1.0');
+  const bytes = await outDoc.save();
+  const sha256 = await computeSha256Hex(bytes);
+  return {bytes, sha256, pageCount: outDoc.getPageCount()};
 }
 
 export async function createSampleEditablePdf(): Promise<{
@@ -626,14 +935,37 @@ export async function mergeAnotherPdf(
 }
 
 export async function combineMultiplePdfs(
-  sources: Array<{name: string; bytes: ArrayBuffer}>,
+  sources: Array<{name: string; bytes: ArrayBuffer; pageIndices?: number[]}>,
   outputTitle: string,
+  options?: {addPageNumbers?: boolean},
 ): Promise<{bytes: Uint8Array; pageCount: number; sha256: string}> {
   const outDoc = await PDFDocument.create();
   for (const src of sources) {
     const loaded = await PDFDocument.load(src.bytes.slice(0));
-    const copied = await outDoc.copyPages(loaded, loaded.getPageIndices());
+    const allIndices = loaded.getPageIndices();
+    const targetIndices =
+      src.pageIndices && src.pageIndices.length > 0
+        ? src.pageIndices.filter((idx) => idx >= 0 && idx < allIndices.length)
+        : allIndices;
+    const copied = await outDoc.copyPages(loaded, targetIndices.length > 0 ? targetIndices : allIndices);
     for (const p of copied) outDoc.addPage(p);
+  }
+  if (options?.addPageNumbers) {
+    const font = await outDoc.embedFont(StandardFonts.Helvetica);
+    const pages = outDoc.getPages();
+    const total = pages.length;
+    pages.forEach((p, idx) => {
+      const {width} = p.getSize();
+      const label = `${idx + 1} / ${total}`;
+      const tw = font.widthOfTextAtSize(label, 9);
+      p.drawText(label, {
+        x: (width - tw) / 2,
+        y: 16,
+        size: 9,
+        font,
+        color: rgb(0.4, 0.44, 0.5),
+      });
+    });
   }
   outDoc.setTitle(outputTitle);
   outDoc.setProducer('R-PDFReader v0.1.0');
@@ -646,6 +978,8 @@ export async function processScannedImage(
   sourceDataUrl: string,
   filter: ScanFilter,
   rotationDeg: number,
+  brightness = 0,
+  contrast = 0,
 ): Promise<string> {
   return new Promise((resolve) => {
     const img = new Image();
@@ -675,29 +1009,36 @@ export async function processScannedImage(
       ctx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
       ctx.restore();
 
-      if (filter !== 'original') {
+      if (filter !== 'original' || brightness !== 0 || contrast !== 0) {
         const imgData = ctx.getImageData(0, 0, targetW, targetH);
         const d = imgData.data;
+        const cFactor = (259 * (contrast + 255)) / (255 * (259 - contrast));
+        const clamp = (n: number) => (n < 0 ? 0 : n > 255 ? 255 : n);
+
         for (let i = 0; i < d.length; i += 4) {
-          const r = d[i];
-          const g = d[i + 1];
-          const b = d[i + 2];
+          let r = clamp(cFactor * (d[i] + brightness - 128) + 128);
+          let g = clamp(cFactor * (d[i + 1] + brightness - 128) + 128);
+          let b = clamp(cFactor * (d[i + 2] + brightness - 128) + 128);
+
           const lum = 0.299 * r + 0.587 * g + 0.114 * b;
           if (filter === 'grayscale') {
-            d[i] = lum;
-            d[i + 1] = lum;
-            d[i + 2] = lum;
+            r = lum;
+            g = lum;
+            b = lum;
           } else if (filter === 'document_bw') {
             const v = lum > 152 ? 255 : lum < 92 ? 18 : Math.min(255, (lum - 92) * 4.2);
-            d[i] = v;
-            d[i + 1] = v;
-            d[i + 2] = v;
+            r = v;
+            g = v;
+            b = v;
           } else if (filter === 'magic_color') {
-            const boost = (c: number) => Math.max(0, Math.min(255, (c - 128) * 1.32 + 142));
-            d[i] = boost(r);
-            d[i + 1] = boost(g);
-            d[i + 2] = boost(b);
+            const boost = (c: number) => clamp((c - 128) * 1.32 + 142);
+            r = boost(r);
+            g = boost(g);
+            b = boost(b);
           }
+          d[i] = r;
+          d[i + 1] = g;
+          d[i + 2] = b;
         }
         ctx.putImageData(imgData, 0, 0);
       }
@@ -728,7 +1069,7 @@ export async function createSampleScanDataUrl(): Promise<string> {
 
   ctx.fillStyle = '#475569';
   ctx.font = '22px system-ui, sans-serif';
-  ctx.fillText('Captured via Kagaz PDF Offline Scanner', 96, 190);
+  ctx.fillText('Captured via R-PDFReader Offline Scanner', 96, 190);
   ctx.fillText('Date: 2026-12-11   Ref: #SCN-4092', 96, 232);
 
   ctx.fillStyle = '#e2e8f0';
@@ -759,7 +1100,6 @@ export async function scannedPagesToPdf(
     const isPng = p.processedDataUrl.startsWith('data:image/png');
     const embedded = isPng ? await doc.embedPng(bytes) : await doc.embedJpg(bytes);
 
-    // Fit cleanly onto A4 portrait or landscape depending on image orientation
     const isLandscape = embedded.width > embedded.height;
     const pageW = isLandscape ? 841.89 : 595.28;
     const pageH = isLandscape ? 595.28 : 841.89;
@@ -780,8 +1120,9 @@ export async function scannedPagesToPdf(
     });
   }
   doc.setTitle(title);
-  doc.setProducer('Kagaz PDF Offline Scanner');
+  doc.setProducer('R-PDFReader Offline Scanner');
   const bytes = await doc.save();
   const sha256 = await computeSha256Hex(bytes);
   return {bytes, sha256, pageCount: doc.getPageCount()};
 }
+

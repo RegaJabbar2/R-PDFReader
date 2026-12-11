@@ -54,11 +54,12 @@ export default defineConfig(() => {
         },
         workbox: {
           maximumFileSizeToCacheInBytes: 12 * 1024 * 1024,
+          cleanupOutdatedCaches: true,
+          navigateFallback: '/index.html',
           globPatterns: ['**/*.{js,mjs,css,html,ico,png,jpg,jpeg,svg,woff,woff2,wasm}'],
         },
         devOptions: {
-          enabled: true,
-          type: 'module',
+          enabled: false,
         },
       }),
       {

@@ -1,6 +1,8 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {
   Camera,
+  ChevronLeft,
+  ChevronRight,
   FilePlus2,
   ImagePlus,
   RotateCw,
@@ -30,6 +32,8 @@ export const ScanView: React.FC<ScanViewProps> = ({t, onPdfCreated}) => {
   const [cameraFailed, setCameraFailed] = useState(false);
   const [scannedPages, setScannedPages] = useState<ScannedPage[]>([]);
   const [activeFilter, setActiveFilter] = useState<ScanFilter>('document_bw');
+  const [brightness, setBrightness] = useState(0);
+  const [contrast, setContrast] = useState(12);
   const [docName, setDocName] = useState(`${t.scanDocumentName}_${new Date().toISOString().slice(0, 10)}`);
   const [isGenerating, setIsGenerating] = useState(false);
 
@@ -71,8 +75,38 @@ export const ScanView: React.FC<ScanViewProps> = ({t, onPdfCreated}) => {
     };
   }, []);
 
+  const reprocessAll = async (
+    pages: ScannedPage[],
+    nextFilter: ScanFilter,
+    nextBrightness: number,
+    nextContrast: number,
+  ) => {
+    const updated = await Promise.all(
+      pages.map(async (p) => ({
+        ...p,
+        filter: nextFilter,
+        brightness: nextBrightness,
+        contrast: nextContrast,
+        processedDataUrl: await processScannedImage(
+          p.originalDataUrl,
+          nextFilter,
+          p.rotation,
+          nextBrightness,
+          nextContrast,
+        ),
+      })),
+    );
+    setScannedPages(updated);
+  };
+
   const addRawDataUrl = async (rawUrl: string) => {
-    const processed = await processScannedImage(rawUrl, activeFilter, 0);
+    const processed = await processScannedImage(
+      rawUrl,
+      activeFilter,
+      0,
+      brightness,
+      contrast,
+    );
     const id = `scan-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     setScannedPages((prev) => [
       ...prev,
@@ -82,6 +116,8 @@ export const ScanView: React.FC<ScanViewProps> = ({t, onPdfCreated}) => {
         processedDataUrl: processed,
         filter: activeFilter,
         rotation: 0,
+        brightness,
+        contrast,
       },
     ]);
   };
@@ -120,14 +156,7 @@ export const ScanView: React.FC<ScanViewProps> = ({t, onPdfCreated}) => {
 
   const handleFilterChange = async (filter: ScanFilter) => {
     setActiveFilter(filter);
-    const updated = await Promise.all(
-      scannedPages.map(async (p) => ({
-        ...p,
-        filter,
-        processedDataUrl: await processScannedImage(p.originalDataUrl, filter, p.rotation),
-      })),
-    );
-    setScannedPages(updated);
+    await reprocessAll(scannedPages, filter, brightness, contrast);
   };
 
   const handleRotatePage = async (id: string) => {
@@ -138,11 +167,28 @@ export const ScanView: React.FC<ScanViewProps> = ({t, onPdfCreated}) => {
         return {
           ...p,
           rotation: nextRot,
-          processedDataUrl: await processScannedImage(p.originalDataUrl, p.filter, nextRot),
+          processedDataUrl: await processScannedImage(
+            p.originalDataUrl,
+            p.filter,
+            nextRot,
+            p.brightness ?? brightness,
+            p.contrast ?? contrast,
+          ),
         };
       }),
     );
     setScannedPages(updated);
+  };
+
+  const handleMovePage = (index: number, delta: number) => {
+    const target = index + delta;
+    if (target < 0 || target >= scannedPages.length) return;
+    setScannedPages((prev) => {
+      const next = [...prev];
+      const [moved] = next.splice(index, 1);
+      next.splice(target, 0, moved);
+      return next;
+    });
   };
 
   const handleRemovePage = (id: string) => {
@@ -233,33 +279,77 @@ export const ScanView: React.FC<ScanViewProps> = ({t, onPdfCreated}) => {
             <div className="pointer-events-none absolute inset-6 border border-white/25 rounded-lg" />
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-900 px-4 py-3 border-t border-slate-800">
-            <div className="flex flex-wrap items-center gap-1.5">
-              {filterButtons.map((fb) => (
-                <button
-                  key={fb.id}
-                  type="button"
-                  onClick={() => void handleFilterChange(fb.id)}
-                  className={`min-h-[38px] rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
-                    activeFilter === fb.id
-                      ? 'accent-bg text-white'
-                      : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-                  }`}
-                >
-                  {fb.label}
-                </button>
-              ))}
+          <div className="space-y-3 bg-slate-900 px-4 py-3 border-t border-slate-800">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {filterButtons.map((fb) => (
+                  <button
+                    key={fb.id}
+                    type="button"
+                    onClick={() => void handleFilterChange(fb.id)}
+                    className={`min-h-[38px] rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                      activeFilter === fb.id
+                        ? 'accent-bg text-white'
+                        : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                    }`}
+                  >
+                    {fb.label}
+                  </button>
+                ))}
+              </div>
+
+              <button
+                type="button"
+                disabled={!cameraReady}
+                onClick={() => void handleCaptureCamera()}
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-xl accent-bg px-4 py-2 text-sm font-semibold text-white disabled:opacity-40 transition-opacity whitespace-nowrap"
+              >
+                <Camera className="h-4 w-4" aria-hidden="true" />
+                <span>{t.capturePage}</span>
+              </button>
             </div>
 
-            <button
-              type="button"
-              disabled={!cameraReady}
-              onClick={() => void handleCaptureCamera()}
-              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl accent-bg px-4 py-2 text-sm font-semibold text-white disabled:opacity-40 transition-opacity whitespace-nowrap"
-            >
-              <Camera className="h-4 w-4" aria-hidden="true" />
-              <span>{t.capturePage}</span>
-            </button>
+            {/* Brightness & Contrast controls */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1 border-t border-slate-800">
+              <label className="flex items-center gap-2 text-xs text-slate-300">
+                <span className="w-20 shrink-0">{t.brightnessLabel}</span>
+                <input
+                  type="range"
+                  min={-50}
+                  max={50}
+                  step={5}
+                  value={brightness}
+                  onChange={(e) => {
+                    const val = Number(e.target.value);
+                    setBrightness(val);
+                    if (scannedPages.length > 0) {
+                      void reprocessAll(scannedPages, activeFilter, val, contrast);
+                    }
+                  }}
+                  className="flex-1 accent-[var(--accent-primary)]"
+                />
+                <span className="w-8 text-end tabular-nums text-slate-400">{brightness}</span>
+              </label>
+              <label className="flex items-center gap-2 text-xs text-slate-300">
+                <span className="w-20 shrink-0">{t.contrastLabel}</span>
+                <input
+                  type="range"
+                  min={-40}
+                  max={60}
+                  step={5}
+                  value={contrast}
+                  onChange={(e) => {
+                    const val = Number(e.target.value);
+                    setContrast(val);
+                    if (scannedPages.length > 0) {
+                      void reprocessAll(scannedPages, activeFilter, brightness, val);
+                    }
+                  }}
+                  className="flex-1 accent-[var(--accent-primary)]"
+                />
+                <span className="w-8 text-end tabular-nums text-slate-400">{contrast}</span>
+              </label>
+            </div>
           </div>
         </div>
 
@@ -286,7 +376,7 @@ export const ScanView: React.FC<ScanViewProps> = ({t, onPdfCreated}) => {
             </div>
           ) : (
             <>
-              <div className="mt-3 grid grid-cols-2 gap-3 max-h-[340px] overflow-y-auto p-0.5">
+              <div className="mt-3 grid grid-cols-2 gap-3 max-h-[360px] overflow-y-auto p-0.5">
                 {scannedPages.map((page, index) => (
                   <div
                     key={page.id}
@@ -297,16 +387,34 @@ export const ScanView: React.FC<ScanViewProps> = ({t, onPdfCreated}) => {
                       alt={`${t.scannedPagesCount} ${index + 1}`}
                       className="aspect-[3/4] w-full object-contain bg-white"
                     />
-                    <div className="flex items-center justify-between px-2 py-1.5 border-t border-slate-200 dark:border-slate-800">
-                      <span className="text-xs font-medium tabular-nums text-slate-600 dark:text-slate-400">
+                    <div className="flex items-center justify-between px-1.5 py-1 border-t border-slate-200 dark:border-slate-800">
+                      <span className="text-[11px] font-medium tabular-nums text-slate-600 dark:text-slate-400 ps-1">
                         #{index + 1}
                       </span>
-                      <div className="flex items-center gap-1">
+                      <div className="flex items-center gap-0.5">
+                        <button
+                          type="button"
+                          disabled={index === 0}
+                          onClick={() => handleMovePage(index, -1)}
+                          aria-label={`${t.moveLeft} ${index + 1}`}
+                          className="min-h-[32px] min-w-[28px] inline-flex items-center justify-center rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-800 disabled:opacity-30"
+                        >
+                          <ChevronLeft className="h-3.5 w-3.5 rtl:rotate-180" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={index === scannedPages.length - 1}
+                          onClick={() => handleMovePage(index, 1)}
+                          aria-label={`${t.moveRight} ${index + 1}`}
+                          className="min-h-[32px] min-w-[28px] inline-flex items-center justify-center rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-800 disabled:opacity-30"
+                        >
+                          <ChevronRight className="h-3.5 w-3.5 rtl:rotate-180" />
+                        </button>
                         <button
                           type="button"
                           onClick={() => void handleRotatePage(page.id)}
                           aria-label={`${t.rotatePage} ${index + 1}`}
-                          className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-800"
+                          className="min-h-[32px] min-w-[28px] inline-flex items-center justify-center rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-800"
                         >
                           <RotateCw className="h-3.5 w-3.5" />
                         </button>
@@ -314,7 +422,7 @@ export const ScanView: React.FC<ScanViewProps> = ({t, onPdfCreated}) => {
                           type="button"
                           onClick={() => handleRemovePage(page.id)}
                           aria-label={`${t.removePage} ${index + 1}`}
-                          className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30"
+                          className="min-h-[32px] min-w-[28px] inline-flex items-center justify-center rounded-lg text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>

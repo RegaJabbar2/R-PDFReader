@@ -1,6 +1,9 @@
 node_modules/
 build/
 dist/
+dev-dist/
+release-apk/
+.playwright-cli/
 coverage/
 .DS_Store
 *.log

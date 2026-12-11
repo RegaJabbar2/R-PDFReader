@@ -11,7 +11,7 @@ import {
 import type {TranslationStrings} from '../i18n/translations';
 import type {StoredPdfFile} from '../types/pdf';
 import {combineMultiplePdfs, loadPdfForViewing} from '../utils/pdfEngine';
-import {formatFileSize} from '../utils/pdfGeometry';
+import {formatFileSize, parsePageRanges} from '../utils/pdfGeometry';
 
 interface CombineItem {
   id: string;
@@ -19,6 +19,7 @@ interface CombineItem {
   data: ArrayBuffer;
   pageCount: number;
   sizeBytes: number;
+  pageRange: string;
 }
 
 interface CombinePdfsViewProps {
@@ -42,6 +43,7 @@ export const CombinePdfsView: React.FC<CombinePdfsViewProps> = ({
   const [outputName, setOutputName] = useState(
     `${t.combinedFileName}_${new Date().toISOString().slice(0, 10)}`,
   );
+  const [addPageNumbers, setAddPageNumbers] = useState(false);
   const [isCombining, setIsCombining] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -58,6 +60,7 @@ export const CombinePdfsView: React.FC<CombinePdfsViewProps> = ({
         data: buf,
         pageCount: parsed.pageCount,
         sizeBytes: buf.byteLength,
+        pageRange: '',
       });
     }
     setQueue((prev) => [...prev, ...added]);
@@ -74,6 +77,7 @@ export const CombinePdfsView: React.FC<CombinePdfsViewProps> = ({
         data: file.data,
         pageCount: file.pageCount,
         sizeBytes: file.sizeBytes,
+        pageRange: '',
       },
     ]);
     setErrorMsg(null);
@@ -88,6 +92,12 @@ export const CombinePdfsView: React.FC<CombinePdfsViewProps> = ({
       next.splice(target, 0, moved);
       return next;
     });
+  };
+
+  const updateRange = (id: string, pageRange: string) => {
+    setQueue((prev) =>
+      prev.map((item) => (item.id === id ? {...item, pageRange} : item)),
+    );
   };
 
   const removeItem = (id: string) => {
@@ -106,8 +116,13 @@ export const CombinePdfsView: React.FC<CombinePdfsViewProps> = ({
       const cleanName =
         (outputName.trim() || t.combinedFileName).replace(/\.pdf$/i, '') + '.pdf';
       const {bytes, pageCount, sha256} = await combineMultiplePdfs(
-        queue.map((q) => ({name: q.name, bytes: q.data})),
+        queue.map((q) => ({
+          name: q.name,
+          bytes: q.data,
+          pageIndices: parsePageRanges(q.pageRange, q.pageCount),
+        })),
         cleanName,
+        {addPageNumbers},
       );
       onCombinedCreated(cleanName, bytes, sha256, pageCount);
       setQueue([]);
@@ -116,7 +131,10 @@ export const CombinePdfsView: React.FC<CombinePdfsViewProps> = ({
     }
   };
 
-  const totalPages = queue.reduce((acc, item) => acc + item.pageCount, 0);
+  const totalSelectedPages = queue.reduce(
+    (acc, item) => acc + parsePageRanges(item.pageRange, item.pageCount).length,
+    0,
+  );
 
   return (
     <div className="mx-auto w-full max-w-5xl px-4 pt-4 pb-24 space-y-6">
@@ -159,7 +177,8 @@ export const CombinePdfsView: React.FC<CombinePdfsViewProps> = ({
               {t.selectedForCombine} ({queue.length})
             </h3>
             <span className="text-xs font-medium tabular-nums text-slate-500 dark:text-slate-400">
-              {totalPages} {totalPages === 1 ? t.pageLabel : t.pagesLabel}
+              {totalSelectedPages}{' '}
+              {totalSelectedPages === 1 ? t.pageLabel : t.pagesLabel}
             </span>
           </div>
 
@@ -169,57 +188,79 @@ export const CombinePdfsView: React.FC<CombinePdfsViewProps> = ({
             </div>
           ) : (
             <ul className="divide-y divide-slate-200 dark:divide-slate-800">
-              {queue.map((item, idx) => (
-                <li
-                  key={item.id}
-                  className="flex items-center justify-between gap-2 py-2.5"
-                >
-                  <div className="flex min-w-0 items-center gap-2.5">
-                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg accent-soft-bg accent-text text-xs font-bold tabular-nums">
-                      {idx + 1}
-                    </span>
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-semibold text-slate-900 dark:text-slate-100">
-                        {item.name}
-                      </p>
-                      <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                        {item.pageCount}{' '}
-                        {item.pageCount === 1 ? t.pageLabel : t.pagesLabel} ·{' '}
-                        {formatFileSize(item.sizeBytes)}
-                      </p>
-                    </div>
-                  </div>
+              {queue.map((item, idx) => {
+                const chosenCount = parsePageRanges(
+                  item.pageRange,
+                  item.pageCount,
+                ).length;
+                return (
+                  <li key={item.id} className="py-3 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg accent-soft-bg accent-text text-xs font-bold tabular-nums">
+                          {idx + 1}
+                        </span>
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-semibold text-slate-900 dark:text-slate-100">
+                            {item.name}
+                          </p>
+                          <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                            {chosenCount}/{item.pageCount}{' '}
+                            {item.pageCount === 1 ? t.pageLabel : t.pagesLabel} ·{' '}
+                            {formatFileSize(item.sizeBytes)}
+                          </p>
+                        </div>
+                      </div>
 
-                  <div className="flex items-center gap-1 shrink-0">
-                    <button
-                      type="button"
-                      disabled={idx === 0}
-                      onClick={() => moveItem(idx, -1)}
-                      aria-label={`${t.combineMoveUp} ${item.name}`}
-                      className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-30"
-                    >
-                      <ArrowUp className="h-4 w-4" />
-                    </button>
-                    <button
-                      type="button"
-                      disabled={idx === queue.length - 1}
-                      onClick={() => moveItem(idx, 1)}
-                      aria-label={`${t.combineMoveDown} ${item.name}`}
-                      className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-30"
-                    >
-                      <ArrowDown className="h-4 w-4" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => removeItem(item.id)}
-                      aria-label={`${t.combineRemove} ${item.name}`}
-                      className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-xl text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
-                  </div>
-                </li>
-              ))}
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          disabled={idx === 0}
+                          onClick={() => moveItem(idx, -1)}
+                          aria-label={`${t.combineMoveUp} ${item.name}`}
+                          className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-30"
+                        >
+                          <ArrowUp className="h-4 w-4" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx === queue.length - 1}
+                          onClick={() => moveItem(idx, 1)}
+                          aria-label={`${t.combineMoveDown} ${item.name}`}
+                          className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-30"
+                        >
+                          <ArrowDown className="h-4 w-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => removeItem(item.id)}
+                          aria-label={`${t.combineRemove} ${item.name}`}
+                          className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-xl text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 ps-10">
+                      <label
+                        htmlFor={`range-${item.id}`}
+                        className="text-[11px] font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap"
+                      >
+                        {t.pageRangeLabel}:
+                      </label>
+                      <input
+                        id={`range-${item.id}`}
+                        type="text"
+                        value={item.pageRange}
+                        onChange={(e) => updateRange(item.id, e.target.value)}
+                        placeholder={t.pageRangePlaceholder}
+                        className="min-h-[34px] flex-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-2.5 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400"
+                      />
+                    </div>
+                  </li>
+                );
+              })}
             </ul>
           )}
 
@@ -231,6 +272,15 @@ export const CombinePdfsView: React.FC<CombinePdfsViewProps> = ({
               aria-label={t.combinedFileName}
               className="min-h-[44px] w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 text-sm text-slate-900 dark:text-slate-100"
             />
+            <label className="flex items-center gap-2.5 text-xs font-medium text-slate-700 dark:text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={addPageNumbers}
+                onChange={(e) => setAddPageNumbers(e.target.checked)}
+                className="h-4 w-4 rounded accent-[var(--accent-primary)]"
+              />
+              <span>{t.addPageNumbers}</span>
+            </label>
             {errorMsg && (
               <p className="text-xs font-medium text-red-600 dark:text-red-400" role="alert">
                 {errorMsg}

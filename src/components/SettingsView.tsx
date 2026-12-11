@@ -1,5 +1,15 @@
 import React, {useState} from 'react';
-import {Check, Globe, Lock, Moon, Palette, ShieldAlert, Sun} from 'lucide-react';
+import {
+  Check,
+  Globe,
+  Lock,
+  Moon,
+  Palette,
+  PenTool,
+  ShieldAlert,
+  Sun,
+  Trash2,
+} from 'lucide-react';
 import type {TranslationStrings} from '../i18n/translations';
 import type {AppSettings, ColorTheme, LanguageCode} from '../types/pdf';
 import {hashPinSync} from '../utils/pdfGeometry';
@@ -10,6 +20,7 @@ interface SettingsViewProps {
   settings: AppSettings;
   onUpdateSettings: (partial: Partial<AppSettings>) => void;
   onClearSignatures: () => Promise<void>;
+  onClearAllRecentPdfs: () => Promise<void>;
   onAddSamplePdf: () => Promise<void>;
 }
 
@@ -18,11 +29,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   settings,
   onUpdateSettings,
   onClearSignatures,
+  onClearAllRecentPdfs,
   onAddSamplePdf,
 }) => {
   const [pinInput, setPinInput] = useState('');
   const [pinStatus, setPinStatus] = useState<string | null>(null);
   const [storageFeedback, setStorageFeedback] = useState<string | null>(null);
+  const [confirmClearPdfs, setConfirmClearPdfs] = useState(false);
 
   const themes: Array<{id: ColorTheme; label: string; swatch: string}> = [
     {id: 'indigo', label: t.themeIndigo, swatch: '#3b5bdb'},
@@ -103,7 +116,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           >
             <span
               className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
-                settings.darkMode ? 'translate-x-6 rtl:-translate-x-6' : 'translate-x-1 rtl:-translate-x-1'
+                settings.darkMode
+                  ? 'translate-x-6 rtl:-translate-x-6'
+                  : 'translate-x-1 rtl:-translate-x-1'
               }`}
             />
           </button>
@@ -188,9 +203,27 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
       </section>
 
-      {/* Signature Security */}
+      {/* Signature Security & Default Signer */}
       <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-4">
-        <div className="flex items-center justify-between gap-4">
+        <div>
+          <label
+            htmlFor="default-signer-name"
+            className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100 mb-1.5"
+          >
+            <PenTool className="h-4 w-4 accent-text" aria-hidden="true" />
+            <span>{t.defaultSignerName}</span>
+          </label>
+          <input
+            id="default-signer-name"
+            type="text"
+            value={settings.defaultSignerName ?? ''}
+            onChange={(e) => onUpdateSettings({defaultSignerName: e.target.value})}
+            placeholder={t.defaultSignerNamePlaceholder}
+            className="min-h-[44px] w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 text-sm text-slate-900 dark:text-slate-100"
+          />
+        </div>
+
+        <div className="border-t border-slate-200 dark:border-slate-800 pt-4 flex items-center justify-between gap-4">
           <div className="flex items-start gap-3">
             <span className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl accent-soft-bg accent-text">
               <Lock className="h-5 w-5" aria-hidden="true" />
@@ -288,6 +321,39 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <ShieldAlert className="h-4 w-4" aria-hidden="true" />
             <span>{t.clearSavedSignatures}</span>
           </button>
+
+          {!confirmClearPdfs ? (
+            <button
+              type="button"
+              onClick={() => setConfirmClearPdfs(true)}
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-red-200 dark:border-red-900/50 px-4 py-2 text-sm font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30"
+            >
+              <Trash2 className="h-4 w-4" aria-hidden="true" />
+              <span>{t.clearAllRecentPdfs}</span>
+            </button>
+          ) : (
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={async () => {
+                  await onClearAllRecentPdfs();
+                  setConfirmClearPdfs(false);
+                  setStorageFeedback(t.clearedRecentPdfs);
+                }}
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-red-600 px-4 py-2 text-sm font-semibold text-white"
+              >
+                <Check className="h-4 w-4" />
+                <span>{t.confirmClearAll}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmClearPdfs(false)}
+                className="min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 px-3 text-sm font-medium text-slate-600 dark:text-slate-300"
+              >
+                {t.close}
+              </button>
+            </div>
+          )}
         </div>
         {storageFeedback && (
           <p className="text-xs text-slate-500 dark:text-slate-400" role="status">

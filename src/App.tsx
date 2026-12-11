@@ -9,17 +9,21 @@ import {getTranslations, isRtlLanguage} from './i18n/translations';
 import type {AppSettings, AppTab, SavedSignature, StoredPdfFile} from './types/pdf';
 import {
   clearAllSignatures,
+  clearAllStoredPdfs,
+  deleteSavedSignature,
   deleteStoredPdf,
+  deleteStoredPdfs,
   listSavedSignatures,
   listStoredPdfs,
   loadSettings,
+  markInitialSampleSeeded,
   saveSettings,
   saveSignatureItem,
   saveStoredPdf,
+  wasInitialSampleSeeded,
 } from './utils/offlineStorage';
 import {computeSha256Hex, createSampleEditablePdf, loadPdfForViewing} from './utils/pdfEngine';
 
-const SEEDED_FLAG_KEY = 'r_pdfreader_sample_seeded_v1';
 const APP_ICON_URL =
   '/assets/aistudio/Gemini_Generated_Image_26m46o26m46o26m4_0bee538e.jpeg';
 
@@ -48,7 +52,7 @@ export default function App() {
     const buffer = sample.bytes.slice().buffer;
     const now = Date.now();
     const item: StoredPdfFile = {
-      id: `pdf-sample-${now}`,
+      id: `pdf-sample-${now}-${Math.random().toString(36).slice(2, 5)}`,
       name: 'Sample_Service_Agreement.pdf',
       data: buffer,
       pageCount: sample.pageCount,
@@ -58,6 +62,7 @@ export default function App() {
       isSigned: false,
       sha256: sample.sha256,
     };
+    await markInitialSampleSeeded();
     await saveStoredPdf(item);
     setFiles((prev) => [item, ...prev.filter((f) => f.id !== item.id)]);
     return item;
@@ -67,14 +72,15 @@ export default function App() {
     let active = true;
     const init = async () => {
       try {
-        const [storedPdfs, sigs] = await Promise.all([
+        const [storedPdfs, sigs, alreadySeeded] = await Promise.all([
           listStoredPdfs(),
           listSavedSignatures(),
+          wasInitialSampleSeeded(),
         ]);
         if (!active) return;
 
-        if (storedPdfs.length === 0 && !window.localStorage.getItem(SEEDED_FLAG_KEY)) {
-          window.localStorage.setItem(SEEDED_FLAG_KEY, '1');
+        if (storedPdfs.length === 0 && !alreadySeeded) {
+          await markInitialSampleSeeded();
           const sample = await createSampleEditablePdf();
           const buffer = sample.bytes.slice().buffer;
           const now = Date.now();
@@ -127,6 +133,7 @@ export default function App() {
       isSigned: false,
       sha256,
     };
+    await markInitialSampleSeeded();
     await saveStoredPdf(item);
     setFiles((prev) => [item, ...prev]);
     setActivePdf(item);
@@ -134,26 +141,92 @@ export default function App() {
 
   const handleSelectRecentPdf = async (file: StoredPdfFile) => {
     const touched: StoredPdfFile = {...file, lastOpenedAt: Date.now()};
-    await saveStoredPdf(touched);
     setFiles((prev) =>
-      [touched, ...prev.filter((f) => f.id !== file.id)].sort(
-        (a, b) => b.lastOpenedAt - a.lastOpenedAt,
-      ),
+      prev.some((f) => f.id === file.id)
+        ? [touched, ...prev.filter((f) => f.id !== file.id)].sort(
+            (a, b) => b.lastOpenedAt - a.lastOpenedAt,
+          )
+        : prev,
     );
     setActivePdf(touched);
+    await saveStoredPdf(touched);
   };
 
   const handleDeletePdf = async (id: string) => {
-    await deleteStoredPdf(id);
     setFiles((prev) => prev.filter((f) => f.id !== id));
+    setActivePdf((curr) => (curr?.id === id ? null : curr));
+    await markInitialSampleSeeded();
+    await deleteStoredPdf(id);
+  };
+
+  const handleDeleteMultiplePdfs = async (ids: string[]) => {
+    if (ids.length === 0) return;
+    const idSet = new Set(ids);
+    setFiles((prev) => prev.filter((f) => !idSet.has(f.id)));
+    setActivePdf((curr) => (curr && idSet.has(curr.id) ? null : curr));
+    await markInitialSampleSeeded();
+    await deleteStoredPdfs(ids);
+  };
+
+  const handleClearAllPdfs = async () => {
+    setFiles([]);
+    setActivePdf(null);
+    await clearAllStoredPdfs();
   };
 
   const handleRenamePdf = async (id: string, nextName: string) => {
     const target = files.find((f) => f.id === id);
     if (!target) return;
     const updated: StoredPdfFile = {...target, name: nextName, updatedAt: Date.now()};
-    await saveStoredPdf(updated);
     setFiles((prev) => prev.map((f) => (f.id === id ? updated : f)));
+    await saveStoredPdf(updated);
+  };
+
+  const handleDuplicatePdf = async (source: StoredPdfFile) => {
+    const now = Date.now();
+    const baseName = source.name.replace(/\.pdf$/i, '');
+    const copy: StoredPdfFile = {
+      ...source,
+      id: `pdf-dup-${now}-${Math.random().toString(36).slice(2, 6)}`,
+      name: `${baseName}_Copy.pdf`,
+      data: source.data.slice(0),
+      lastOpenedAt: now,
+      updatedAt: now,
+    };
+    await saveStoredPdf(copy);
+    setFiles((prev) => [copy, ...prev]);
+  };
+
+  const handleExportStoredPdf = (file: StoredPdfFile) => {
+    const safeName = file.name.endsWith('.pdf') ? file.name : `${file.name}.pdf`;
+    const bytes = new Uint8Array(file.data.slice(0));
+    const androidBridge = (
+      window as unknown as {
+        AndroidPdfBridge?: {
+          savePdfBase64?: (b64: string, name: string) => boolean;
+        };
+      }
+    ).AndroidPdfBridge;
+
+    if (androidBridge?.savePdfBase64) {
+      let binary = '';
+      const chunkSize = 0x8000;
+      for (let i = 0; i < bytes.length; i += chunkSize) {
+        const slice = bytes.subarray(i, Math.min(i + chunkSize, bytes.length));
+        binary += String.fromCharCode(...slice);
+      }
+      if (androidBridge.savePdfBase64(btoa(binary), safeName)) return;
+    }
+
+    const blob = new Blob([bytes.buffer], {type: 'application/pdf'});
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = safeName;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
   };
 
   const handleGeneratedPdfCreated = async (
@@ -174,6 +247,7 @@ export default function App() {
       isSigned: false,
       sha256,
     };
+    await markInitialSampleSeeded();
     await saveStoredPdf(item);
     setFiles((prev) => [item, ...prev]);
     setActiveTab('files');
@@ -200,13 +274,18 @@ export default function App() {
 
   const handleSaveSignatureForReuse = async (label: string, dataUrl: string) => {
     const sig: SavedSignature = {
-      id: `sig-${Date.now()}`,
+      id: `sig-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
       label,
       dataUrl,
       createdAt: Date.now(),
     };
     await saveSignatureItem(sig);
     setSavedSignatures((prev) => [sig, ...prev]);
+  };
+
+  const handleDeleteSavedSignature = async (id: string) => {
+    setSavedSignatures((prev) => prev.filter((s) => s.id !== id));
+    await deleteSavedSignature(id);
   };
 
   const handleClearSignatures = async () => {
@@ -220,12 +299,14 @@ export default function App() {
         t={t}
         file={activePdf}
         savedSignatures={savedSignatures}
+        defaultSignerName={settings.defaultSignerName ?? ''}
         requirePinToSign={settings.requirePinToSign}
         signingPinHash={settings.signingPinHash}
         onBack={() => setActivePdf(null)}
         onSaveDocument={handleSaveDocumentFromEditor}
         onSaveAsDocument={handleSaveAsDocumentFromEditor}
         onSaveSignatureForReuse={handleSaveSignatureForReuse}
+        onDeleteSignature={handleDeleteSavedSignature}
       />
     );
   }
@@ -261,7 +342,11 @@ export default function App() {
             onOpenLocalFile={(f) => void handleOpenLocalFile(f)}
             onSelectPdf={(f) => void handleSelectRecentPdf(f)}
             onDeletePdf={(id) => void handleDeletePdf(id)}
+            onDeleteMultiplePdfs={(ids) => void handleDeleteMultiplePdfs(ids)}
+            onClearAllPdfs={() => void handleClearAllPdfs()}
             onRenamePdf={(id, nextName) => void handleRenamePdf(id, nextName)}
+            onDuplicatePdf={(file) => void handleDuplicatePdf(file)}
+            onExportPdf={handleExportStoredPdf}
             onLoadSamplePdf={() => void addSampleDocument()}
           />
         )}
@@ -289,6 +374,7 @@ export default function App() {
             settings={settings}
             onUpdateSettings={handleUpdateSettings}
             onClearSignatures={handleClearSignatures}
+            onClearAllRecentPdfs={handleClearAllPdfs}
             onAddSamplePdf={async () => {
               await addSampleDocument();
             }}

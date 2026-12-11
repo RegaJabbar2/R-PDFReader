@@ -1,10 +1,15 @@
-import React, {useRef} from 'react';
+import React, {useRef, useState} from 'react';
 import {
   ArrowDown,
   ArrowUp,
+  CheckSquare,
+  Copy,
+  FileOutput,
   FilePlus,
   Files,
+  RotateCcw,
   RotateCw,
+  Square,
   Trash2,
   X,
 } from 'lucide-react';
@@ -15,9 +20,11 @@ interface PageOrganizerPanelProps {
   t: TranslationStrings;
   pageOps: PageOperationState;
   onMovePage: (fromPos: number, toPos: number) => void;
-  onRotatePage: (pos: number) => void;
+  onRotatePage: (pos: number, deltaDegrees?: number) => void;
+  onDuplicatePage: (pos: number) => void;
   onInsertBlankAfter: (pos: number) => void;
   onDeletePage: (pos: number) => void;
+  onExtractPages: (positions: number[]) => void;
   onMergePdfFile: (file: File) => void;
   onClose: () => void;
 }
@@ -27,12 +34,24 @@ export const PageOrganizerPanel: React.FC<PageOrganizerPanelProps> = ({
   pageOps,
   onMovePage,
   onRotatePage,
+  onDuplicatePage,
   onInsertBlankAfter,
   onDeletePage,
+  onExtractPages,
   onMergePdfFile,
   onClose,
 }) => {
   const mergeInputRef = useRef<HTMLInputElement>(null);
+  const [selectedPositions, setSelectedPositions] = useState<Set<number>>(new Set());
+
+  const togglePosition = (pos: number) => {
+    setSelectedPositions((prev) => {
+      const next = new Set(prev);
+      if (next.has(pos)) next.delete(pos);
+      else next.add(pos);
+      return next;
+    });
+  };
 
   return (
     <div
@@ -53,16 +72,31 @@ export const PageOrganizerPanel: React.FC<PageOrganizerPanelProps> = ({
         }}
       />
 
-      <div className="w-full max-w-lg rounded-t-3xl sm:rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-2xl max-h-[85vh] flex flex-col">
-        <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-200 dark:border-slate-800">
+      <div className="w-full max-w-xl rounded-t-3xl sm:rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-2xl max-h-[88vh] flex flex-col">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200 dark:border-slate-800">
           <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
             {t.organizePagesTitle} ({pageOps.pageOrder.length})
           </h3>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {selectedPositions.size > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  const ordered = Array.from(selectedPositions).sort((a, b) => a - b);
+                  onExtractPages(ordered);
+                }}
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl accent-bg px-3 py-1.5 text-xs font-semibold text-white whitespace-nowrap"
+              >
+                <FileOutput className="h-3.5 w-3.5" />
+                <span>
+                  {t.extractPagesBtn} ({selectedPositions.size})
+                </span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => mergeInputRef.current?.click()}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl accent-soft-bg accent-text px-3 py-1.5 text-xs font-semibold"
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl accent-soft-bg accent-text px-3 py-1.5 text-xs font-semibold whitespace-nowrap"
             >
               <Files className="h-3.5 w-3.5" />
               <span>{t.mergePdf}</span>
@@ -82,12 +116,26 @@ export const PageOrganizerPanel: React.FC<PageOrganizerPanelProps> = ({
           {pageOps.pageOrder.map((origIdx, pos) => {
             const rot = pageOps.rotations[pos] ?? 0;
             const isBlank = origIdx === -1;
+            const isChecked = selectedPositions.has(pos);
             return (
               <li
                 key={`${pos}-${origIdx}`}
-                className="flex items-center justify-between gap-2 py-2.5"
+                className="flex flex-wrap items-center justify-between gap-2 py-2.5"
               >
-                <div className="min-w-0">
+                <div className="flex min-w-0 items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => togglePosition(pos)}
+                    aria-label={`Select page ${pos + 1}`}
+                    aria-pressed={isChecked}
+                    className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg text-slate-600 dark:text-slate-300"
+                  >
+                    {isChecked ? (
+                      <CheckSquare className="h-4 w-4 accent-text" />
+                    ) : (
+                      <Square className="h-4 w-4" />
+                    )}
+                  </button>
                   <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
                     {t.pagesLabel} #{pos + 1}{' '}
                     <span className="text-xs font-normal text-slate-500 dark:text-slate-400">
@@ -97,13 +145,13 @@ export const PageOrganizerPanel: React.FC<PageOrganizerPanelProps> = ({
                   </p>
                 </div>
 
-                <div className="flex items-center gap-1">
+                <div className="flex flex-wrap items-center gap-0.5">
                   <button
                     type="button"
                     disabled={pos === 0}
                     onClick={() => onMovePage(pos, pos - 1)}
                     aria-label={`${t.moveUp} ${pos + 1}`}
-                    className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-30"
+                    className="min-h-[38px] min-w-[38px] inline-flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-30"
                   >
                     <ArrowUp className="h-4 w-4" />
                   </button>
@@ -112,23 +160,39 @@ export const PageOrganizerPanel: React.FC<PageOrganizerPanelProps> = ({
                     disabled={pos === pageOps.pageOrder.length - 1}
                     onClick={() => onMovePage(pos, pos + 1)}
                     aria-label={`${t.moveDown} ${pos + 1}`}
-                    className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-30"
+                    className="min-h-[38px] min-w-[38px] inline-flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-30"
                   >
                     <ArrowDown className="h-4 w-4" />
                   </button>
                   <button
                     type="button"
-                    onClick={() => onRotatePage(pos)}
+                    onClick={() => onRotatePage(pos, -90)}
+                    aria-label={`${t.rotateLeft90} ${pos + 1}`}
+                    className="min-h-[38px] min-w-[38px] inline-flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    <RotateCcw className="h-4 w-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onRotatePage(pos, 90)}
                     aria-label={`${t.rotate90} ${pos + 1}`}
-                    className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                    className="min-h-[38px] min-w-[38px] inline-flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
                   >
                     <RotateCw className="h-4 w-4" />
                   </button>
                   <button
                     type="button"
+                    onClick={() => onDuplicatePage(pos)}
+                    aria-label={`${t.duplicatePage} ${pos + 1}`}
+                    className="min-h-[38px] min-w-[38px] inline-flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    <Copy className="h-4 w-4" />
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => onInsertBlankAfter(pos)}
                     aria-label={`${t.insertBlankPage} ${pos + 1}`}
-                    className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                    className="min-h-[38px] min-w-[38px] inline-flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
                   >
                     <FilePlus className="h-4 w-4" />
                   </button>
@@ -137,7 +201,7 @@ export const PageOrganizerPanel: React.FC<PageOrganizerPanelProps> = ({
                     disabled={pageOps.pageOrder.length <= 1}
                     onClick={() => onDeletePage(pos)}
                     aria-label={`${t.deletePage} ${pos + 1}`}
-                    className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-xl text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 disabled:opacity-30"
+                    className="min-h-[38px] min-w-[38px] inline-flex items-center justify-center rounded-xl text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 disabled:opacity-30"
                   >
                     <Trash2 className="h-4 w-4" />
                   </button>

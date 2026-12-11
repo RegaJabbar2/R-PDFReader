@@ -1,19 +1,30 @@
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {
+  AlignCenter,
+  AlignLeft,
+  AlignRight,
   ArrowLeft,
+  ArrowUpRight,
+  Bold,
   BookOpen,
   Brush,
   Check,
+  CheckSquare,
   Circle,
+  Copy,
   Download,
+  Droplets,
   Eraser,
   FileDown,
   FileText,
   Highlighter,
+  Info,
+  Italic,
   Layers,
   MessageSquare,
   Minus,
   Moon,
+  MousePointerClick,
   Pen,
   PenTool,
   Plus,
@@ -22,9 +33,12 @@ import {
   Search,
   Share2,
   ShieldCheck,
+  SlidersHorizontal,
   Square,
+  Stamp,
   Trash2,
   Type,
+  Underline,
   Undo2,
   X,
   ZoomIn,
@@ -37,21 +51,29 @@ import type {
   EditorStateSnapshot,
   ExtractedTextItem,
   PdfAnnotation,
+  PdfMetadataInfo,
   PlacedSignature,
   SavedSignature,
   StoredPdfFile,
   TextEditOverlay,
+  TextFontFamily,
+  WatermarkConfig,
 } from '../types/pdf';
 import {
+  extractPagesToPdf,
   loadPdfForViewing,
   mergeAnotherPdf,
   type ParsedPdfResult,
+  readPdfMetadata,
   savePdfWithEdits,
 } from '../utils/pdfEngine';
 import {
+  clampMovedTextBox,
   cloneSnapshot,
   createInitialPageOps,
+  createOverlayFromExtracted,
   deletePageAtPosition,
+  duplicatePageAtPosition,
   formatShortHexHash,
   insertBlankPageAfter,
   mergeTextOverlay,
@@ -69,24 +91,28 @@ interface PdfEditorWorkspaceProps {
   t: TranslationStrings;
   file: StoredPdfFile;
   savedSignatures: SavedSignature[];
+  defaultSignerName?: string;
   requirePinToSign: boolean;
   signingPinHash: string | null;
   onBack: () => void;
   onSaveDocument: (updated: StoredPdfFile) => Promise<void>;
   onSaveAsDocument: (newCopy: StoredPdfFile) => Promise<void>;
   onSaveSignatureForReuse: (label: string, dataUrl: string) => Promise<void>;
+  onDeleteSignature: (id: string) => void;
 }
 
 export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
   t,
   file,
   savedSignatures,
+  defaultSignerName = '',
   requirePinToSign,
   signingPinHash,
   onBack,
   onSaveDocument,
   onSaveAsDocument,
   onSaveSignatureForReuse,
+  onDeleteSignature,
 }) => {
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const pageWrapperRefs = useRef<Record<number, HTMLDivElement | null>>({});
@@ -109,6 +135,7 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
       annotations: [],
       signatures: [],
       pageOps: createInitialPageOps(file.pageCount),
+      watermark: null,
     },
   ]);
   const [historyIndex, setHistoryIndex] = useState(0);
@@ -116,8 +143,14 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
   const currentSnapshot = history[historyIndex];
 
   const [editingTextDraft, setEditingTextDraft] = useState<TextEditOverlay | null>(null);
+  const [selectedTextId, setSelectedTextId] = useState<string | null>(null);
+  const [inlineEditingTextId, setInlineEditingTextId] = useState<string | null>(null);
+  const [isPlacingText, setIsPlacingText] = useState(false);
   const [showSignatureModal, setShowSignatureModal] = useState(false);
   const [showSaveAsModal, setShowSaveAsModal] = useState(false);
+  const [showWatermarkModal, setShowWatermarkModal] = useState(false);
+  const [showPropertiesModal, setShowPropertiesModal] = useState(false);
+
   const [pinUnlocked, setPinUnlocked] = useState(false);
   const [pendingSignature, setPendingSignature] = useState<{
     dataUrl: string;
@@ -129,12 +162,28 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
     useState<AnnotationTool>('highlight');
   const [annotationColor, setAnnotationColor] = useState('#facc15');
   const [annotationStroke, setAnnotationStroke] = useState(3);
+  const [activeStampText, setActiveStampText] = useState('APPROVED');
   const [pendingNoteCoords, setPendingNoteCoords] = useState<{
     pageIndex: number;
     xRatio: number;
     yRatio: number;
   } | null>(null);
   const [noteDraft, setNoteDraft] = useState('');
+
+  // Watermark & Metadata state
+  const [wmDraft, setWmDraft] = useState<WatermarkConfig>({
+    text: 'CONFIDENTIAL',
+    color: '#64748b',
+    opacity: 0.2,
+    fontSizePt: 44,
+  });
+  const [metadata, setMetadata] = useState<PdfMetadataInfo>({
+    title: file.name,
+    author: '',
+    subject: '',
+    keywords: '',
+  });
+  const [metadataDirty, setMetadataDirty] = useState(false);
 
   const [showOrganizer, setShowOrganizer] = useState(false);
   const [showSearch, setShowSearch] = useState(false);
@@ -148,15 +197,25 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
     setWorkingBytes(file.data);
     setCurrentSha256(file.sha256);
     setIsSignedDoc(file.isSigned);
+    setMetadataDirty(false);
     setHistory([
       {
         textEdits: [],
         annotations: [],
         signatures: [],
         pageOps: createInitialPageOps(file.pageCount),
+        watermark: null,
       },
     ]);
     setHistoryIndex(0);
+    void readPdfMetadata(file.data).then((m) => {
+      setMetadata({
+        title: m.title || file.name,
+        author: m.author || '',
+        subject: m.subject || '',
+        keywords: m.keywords || '',
+      });
+    });
   }, [file.id]);
 
   useEffect(() => {
@@ -236,15 +295,45 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
     currentSnapshot.textEdits.length > 0 ||
     currentSnapshot.annotations.length > 0 ||
     currentSnapshot.signatures.length > 0 ||
+    Boolean(currentSnapshot.watermark?.text?.trim()) ||
+    metadataDirty ||
     Object.keys(currentSnapshot.pageOps.rotations).length > 0 ||
     currentSnapshot.pageOps.pageOrder.some((v, idx) => v !== idx);
 
+  const uint8ArrayToBase64 = (bytes: Uint8Array): string => {
+    let binary = '';
+    const chunkSize = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunkSize) {
+      const slice = bytes.subarray(i, Math.min(i + chunkSize, bytes.length));
+      binary += String.fromCharCode(...slice);
+    }
+    return btoa(binary);
+  };
+
   const triggerDownload = (bytes: Uint8Array, filename: string) => {
+    const safeName = filename.endsWith('.pdf') ? filename : `${filename}.pdf`;
+    const androidBridge = (
+      window as unknown as {
+        AndroidPdfBridge?: {
+          savePdfBase64?: (b64: string, name: string) => boolean;
+          sharePdfBase64?: (b64: string, name: string) => boolean;
+        };
+      }
+    ).AndroidPdfBridge;
+
+    if (androidBridge?.savePdfBase64) {
+      const ok = androidBridge.savePdfBase64(uint8ArrayToBase64(bytes), safeName);
+      if (ok) {
+        showToast(`${t.savedNotice}: Downloads/R-PDFReader/${safeName}`);
+        return;
+      }
+    }
+
     const blob = new Blob([bytes.slice().buffer], {type: 'application/pdf'});
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = filename.endsWith('.pdf') ? filename : `${filename}.pdf`;
+    a.download = safeName;
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -261,6 +350,8 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
         annotations: currentSnapshot.annotations,
         signatures: currentSnapshot.signatures,
         pageOps: currentSnapshot.pageOps,
+        watermark: currentSnapshot.watermark,
+        metadata,
         title: file.name,
       });
 
@@ -281,12 +372,14 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
       setWorkingBytes(nextBuffer);
       setCurrentSha256(sha256);
       setIsSignedDoc(nextSigned);
+      setMetadataDirty(false);
       setHistory([
         {
           textEdits: [],
           annotations: [],
           signatures: [],
           pageOps: createInitialPageOps(pageCount),
+          watermark: null,
         },
       ]);
       setHistoryIndex(0);
@@ -307,6 +400,8 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
       annotations: currentSnapshot.annotations,
       signatures: currentSnapshot.signatures,
       pageOps: currentSnapshot.pageOps,
+      watermark: currentSnapshot.watermark,
+      metadata,
       title: options.newName,
     });
 
@@ -344,6 +439,8 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
       annotations: currentSnapshot.annotations,
       signatures: currentSnapshot.signatures,
       pageOps: currentSnapshot.pageOps,
+      watermark: currentSnapshot.watermark,
+      metadata,
       title: file.name,
     });
     return bytes;
@@ -356,6 +453,19 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
 
   const handleSharePdf = async () => {
     const bytes = await buildExportBytes();
+    const androidBridge = (
+      window as unknown as {
+        AndroidPdfBridge?: {
+          sharePdfBase64?: (b64: string, name: string) => boolean;
+        };
+      }
+    ).AndroidPdfBridge;
+
+    if (androidBridge?.sharePdfBase64) {
+      const ok = androidBridge.sharePdfBase64(uint8ArrayToBase64(bytes), file.name);
+      if (ok) return;
+    }
+
     const pdfFile = new File([bytes.slice().buffer], file.name, {type: 'application/pdf'});
     if (navigator.share && navigator.canShare?.({files: [pdfFile]})) {
       await navigator.share({
@@ -367,47 +477,242 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
     }
   };
 
-  const handleSelectTextToEdit = (item: ExtractedTextItem | TextEditOverlay) => {
-    if ('originalText' in item && !('text' in item)) {
-      setEditingTextDraft({
-        id: `edit-${item.id}`,
-        sourceItemId: item.id,
-        pageIndex: item.pageIndex,
-        text: item.originalText,
-        originalText: item.originalText,
-        xRatio: item.xRatio,
-        yRatio: item.yRatio,
-        widthRatio: item.widthRatio,
-        heightRatio: item.heightRatio,
-        fontSizePt: item.fontSizePt,
-        color: '#111827',
-        bold: item.isBold,
-        italic: item.isItalic,
-        isNew: false,
-        coverBackground: true,
-      });
-    } else {
-      setEditingTextDraft(item as TextEditOverlay);
+  const resolveOverlayFromSelection = (
+    itemOrEdit: ExtractedTextItem | TextEditOverlay,
+  ): TextEditOverlay => {
+    if ('originalText' in itemOrEdit && !('text' in itemOrEdit)) {
+      const existing = currentSnapshot.textEdits.find(
+        (e) => e.sourceItemId === itemOrEdit.id,
+      );
+      return existing ?? createOverlayFromExtracted(itemOrEdit);
+    }
+    return itemOrEdit as TextEditOverlay;
+  };
+
+  const getSelectedOverlay = (): TextEditOverlay | null => {
+    if (!selectedTextId) return null;
+    const existing = currentSnapshot.textEdits.find(
+      (e) => e.id === selectedTextId || e.sourceItemId === selectedTextId,
+    );
+    if (existing) return existing;
+    const extracted = allExtractedItems.find((it) => it.id === selectedTextId);
+    return extracted ? createOverlayFromExtracted(extracted) : null;
+  };
+
+  const selectedOverlay = useMemo(() => {
+    if (!selectedTextId) return null;
+    const existing = currentSnapshot.textEdits.find(
+      (e) => e.id === selectedTextId || e.sourceItemId === selectedTextId,
+    );
+    if (existing) return existing;
+    const extracted = allExtractedItems.find((it) => it.id === selectedTextId);
+    return extracted ? createOverlayFromExtracted(extracted) : null;
+  }, [selectedTextId, currentSnapshot.textEdits, allExtractedItems]);
+
+  const updateSelectedOverlay = (
+    updater: (curr: TextEditOverlay) => TextEditOverlay,
+  ) => {
+    const curr = getSelectedOverlay();
+    if (!curr) return;
+    const updated = updater(curr);
+    commitSnapshot((prev) => ({
+      ...prev,
+      textEdits: mergeTextOverlay(prev.textEdits, updated),
+    }));
+    setSelectedTextId(updated.id);
+  };
+
+  useEffect(() => {
+    if (mode !== 'editText' || !selectedTextId || inlineEditingTextId || editingTextDraft) {
+      return;
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      const step = e.shiftKey ? 0.02 : 0.004;
+      if (e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+        e.preventDefault();
+        const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0;
+        const dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0;
+        updateSelectedOverlay((curr) => {
+          const clamped = clampMovedTextBox(
+            curr.xRatio + dx,
+            curr.yRatio + dy,
+            curr.widthRatio,
+            curr.heightRatio,
+          );
+          return {...curr, xRatio: clamped.xRatio, yRatio: clamped.yRatio};
+        });
+      } else if (e.key === 'Escape') {
+        setSelectedTextId(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
+
+  const handleSelectTextBlock = (item: ExtractedTextItem | TextEditOverlay | null) => {
+    if (!item) {
+      setSelectedTextId(null);
+      setInlineEditingTextId(null);
+      return;
+    }
+    setSelectedTextId(item.id);
+    if (inlineEditingTextId && inlineEditingTextId !== item.id) {
+      setInlineEditingTextId(null);
     }
   };
 
-  const handleAddNewTextBlock = () => {
-    setEditingTextDraft({
-      id: `new-txt-${Date.now()}`,
-      pageIndex: 0,
+  const handleStartInlineEdit = (item: ExtractedTextItem | TextEditOverlay) => {
+    setSelectedTextId(item.id);
+    setInlineEditingTextId(item.id);
+  };
+
+  const handleCommitInlineText = (blockId: string, nextText: string) => {
+    const existing = currentSnapshot.textEdits.find(
+      (e) => e.id === blockId || e.sourceItemId === blockId,
+    );
+    let targetOverlay: TextEditOverlay | null = existing ?? null;
+    if (!targetOverlay) {
+      const extracted = allExtractedItems.find((it) => it.id === blockId);
+      if (extracted) targetOverlay = createOverlayFromExtracted(extracted);
+    }
+    if (!targetOverlay) {
+      setInlineEditingTextId(null);
+      return;
+    }
+    const updated: TextEditOverlay = {
+      ...targetOverlay,
+      text: nextText,
+    };
+    commitSnapshot((prev) => ({
+      ...prev,
+      textEdits: mergeTextOverlay(prev.textEdits, updated),
+    }));
+    setSelectedTextId(updated.id);
+    setInlineEditingTextId(null);
+  };
+
+  const handleMoveOrResizeTextBlock = (
+    itemOrEdit: ExtractedTextItem | TextEditOverlay,
+    nextRect: {xRatio: number; yRatio: number; widthRatio?: number},
+  ) => {
+    const base = resolveOverlayFromSelection(itemOrEdit);
+    const clamped = clampMovedTextBox(
+      nextRect.xRatio,
+      nextRect.yRatio,
+      nextRect.widthRatio ?? base.widthRatio,
+      base.heightRatio,
+    );
+    const updated: TextEditOverlay = {
+      ...base,
+      xRatio: clamped.xRatio,
+      yRatio: clamped.yRatio,
+      widthRatio: nextRect.widthRatio ?? base.widthRatio,
+    };
+    commitSnapshot((prev) => ({
+      ...prev,
+      textEdits: mergeTextOverlay(prev.textEdits, updated),
+    }));
+    setSelectedTextId(updated.id);
+  };
+
+  const handlePlaceNewTextAt = (pageIndex: number, xRatio: number, yRatio: number) => {
+    const clamped = clampMovedTextBox(xRatio, yRatio, 0.28, 0.032);
+    const id = `new-txt-${Date.now()}`;
+    const newBlock: TextEditOverlay = {
+      id,
+      pageIndex,
       text: 'New Text',
       originalText: '',
-      xRatio: 0.14,
-      yRatio: 0.16,
-      widthRatio: 0.25,
-      heightRatio: 0.035,
+      xRatio: clamped.xRatio,
+      yRatio: clamped.yRatio,
+      widthRatio: 0.28,
+      heightRatio: 0.032,
       fontSizePt: 13,
+      fontFamily: 'sans',
+      align: 'left',
       color: '#111827',
+      backgroundColor: 'transparent',
+      opacity: 1,
       bold: false,
       italic: false,
+      underline: false,
       isNew: true,
       coverBackground: false,
-    });
+    };
+    commitSnapshot((prev) => ({
+      ...prev,
+      textEdits: [...prev.textEdits, newBlock],
+    }));
+    setIsPlacingText(false);
+    setSelectedTextId(id);
+    setInlineEditingTextId(id);
+  };
+
+  const handleAddNewTextBlock = () => {
+    const firstOrig = currentSnapshot.pageOps.pageOrder[0];
+    const targetPageIndex = firstOrig >= 0 ? firstOrig : 0;
+    handlePlaceNewTextAt(targetPageIndex, 0.14, 0.16);
+  };
+
+  const handleDuplicateSelectedText = () => {
+    const curr = getSelectedOverlay();
+    if (!curr) return;
+    const clamped = clampMovedTextBox(
+      curr.xRatio + 0.03,
+      curr.yRatio + 0.035,
+      curr.widthRatio,
+      curr.heightRatio,
+    );
+    const dupId = `new-txt-${Date.now()}`;
+    const copy: TextEditOverlay = {
+      ...curr,
+      id: dupId,
+      sourceItemId: undefined,
+      coverXRatio: undefined,
+      coverYRatio: undefined,
+      coverWidthRatio: undefined,
+      coverHeightRatio: undefined,
+      xRatio: clamped.xRatio,
+      yRatio: clamped.yRatio,
+      isNew: true,
+      coverBackground: false,
+    };
+    commitSnapshot((prev) => ({
+      ...prev,
+      textEdits: [...prev.textEdits, copy],
+    }));
+    setSelectedTextId(dupId);
+    setInlineEditingTextId(null);
+  };
+
+  const handleDeleteSelectedText = () => {
+    if (!selectedTextId) return;
+    const existing = currentSnapshot.textEdits.find(
+      (e) => e.id === selectedTextId || e.sourceItemId === selectedTextId,
+    );
+    if (existing) {
+      commitSnapshot((prev) => ({
+        ...prev,
+        textEdits: prev.textEdits.filter((e) => e.id !== existing.id),
+      }));
+      setSelectedTextId(null);
+      setInlineEditingTextId(null);
+      return;
+    }
+    const extracted = allExtractedItems.find((it) => it.id === selectedTextId);
+    if (extracted) {
+      const blanked: TextEditOverlay = {
+        ...createOverlayFromExtracted(extracted),
+        text: '',
+      };
+      commitSnapshot((prev) => ({
+        ...prev,
+        textEdits: mergeTextOverlay(prev.textEdits, blanked),
+      }));
+      setSelectedTextId(null);
+    }
   };
 
   const handlePlaceSignatureAt = (pageIndex: number, xRatio: number, yRatio: number) => {
@@ -448,9 +753,37 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
         annotations: [],
         signatures: [],
         pageOps: createInitialPageOps(pageCount),
+        watermark: null,
       },
     ]);
     setHistoryIndex(0);
+  };
+
+  const handleExtractPages = async (positions: number[]) => {
+    if (positions.length === 0) return;
+    const baseName = file.name.replace(/\.pdf$/i, '');
+    const extractedName = `${baseName}_Extracted.pdf`;
+    const {bytes, sha256, pageCount} = await extractPagesToPdf(
+      workingBytes,
+      positions,
+      currentSnapshot.pageOps,
+      extractedName,
+    );
+    const now = Date.now();
+    const newCopy: StoredPdfFile = {
+      id: `pdf-ext-${now}-${Math.random().toString(36).slice(2, 6)}`,
+      name: extractedName,
+      data: bytes.slice().buffer,
+      pageCount,
+      sizeBytes: bytes.byteLength,
+      lastOpenedAt: now,
+      updatedAt: now,
+      isSigned: false,
+      sha256,
+    };
+    setShowOrganizer(false);
+    await onSaveAsDocument(newCopy);
+    showToast(t.extractedNotice);
   };
 
   const handleDeletePagePos = (pos: number) => {
@@ -467,6 +800,7 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
   const drawTools: Array<{id: AnnotationTool; label: string; icon: React.ReactNode}> = [
     {id: 'pen', label: t.toolPen, icon: <Pen className="h-4 w-4" />},
     {id: 'line', label: t.toolLine, icon: <Minus className="h-4 w-4" />},
+    {id: 'arrow', label: t.toolArrow, icon: <ArrowUpRight className="h-4 w-4" />},
     {id: 'rect', label: t.toolRect, icon: <Square className="h-4 w-4" />},
     {id: 'circle', label: t.toolCircle, icon: <Circle className="h-4 w-4" />},
     {id: 'whiteout', label: t.toolWhiteout, icon: <Eraser className="h-4 w-4" />},
@@ -475,9 +809,14 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
   const annotationTools: Array<{id: AnnotationTool; label: string; icon: React.ReactNode}> = [
     {id: 'highlight', label: t.toolHighlight, icon: <Highlighter className="h-4 w-4" />},
     {id: 'note', label: t.toolNote, icon: <MessageSquare className="h-4 w-4" />},
+    {id: 'checkmark', label: t.toolCheckmark, icon: <CheckSquare className="h-4 w-4" />},
+    {id: 'stamp', label: t.toolStamp, icon: <Stamp className="h-4 w-4" />},
+    {id: 'arrow', label: t.toolArrow, icon: <ArrowUpRight className="h-4 w-4" />},
     {id: 'rect', label: t.toolRect, icon: <Square className="h-4 w-4" />},
     {id: 'whiteout', label: t.toolWhiteout, icon: <Eraser className="h-4 w-4" />},
   ];
+
+  const stampPresets = [t.stampApproved, t.stampConfidential, t.stampDraft, t.stampReviewed];
 
   return (
     <div className="flex h-dvh flex-col bg-slate-100 dark:bg-slate-950">
@@ -493,7 +832,7 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
             <ArrowLeft className="h-5 w-5 rtl:rotate-180" />
           </button>
           <div className="min-w-0">
-            <h1 className="truncate text-sm font-semibold text-slate-900 dark:text-slate-100 max-w-[110px] sm:max-w-[240px]">
+            <h1 className="truncate text-sm font-semibold text-slate-900 dark:text-slate-100 max-w-[100px] sm:max-w-[240px]">
               {file.name}
             </h1>
             {(isSignedDoc || currentSha256) && (
@@ -534,32 +873,6 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
           >
             <Redo2 className="h-4 w-4" />
           </button>
-          <button
-            type="button"
-            onClick={() => setShowSearch((s) => !s)}
-            aria-label={t.searchInPdf}
-            aria-pressed={showSearch}
-            className={`hidden sm:inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl transition-colors ${
-              showSearch
-                ? 'accent-soft-bg accent-text'
-                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-            }`}
-          >
-            <Search className="h-4 w-4" />
-          </button>
-          <button
-            type="button"
-            onClick={() => setNightPaper((n) => !n)}
-            aria-label={t.nightPaper}
-            aria-pressed={nightPaper}
-            className={`hidden md:inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl transition-colors ${
-              nightPaper
-                ? 'accent-soft-bg accent-text'
-                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-            }`}
-          >
-            <Moon className="h-4 w-4" />
-          </button>
 
           <button
             type="button"
@@ -579,25 +892,88 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
             <FileDown className="h-3.5 w-3.5" />
             <span>{t.saveAs}</span>
           </button>
-
-          <button
-            type="button"
-            onClick={() => void handleExportDownload()}
-            aria-label={t.exportPdf}
-            className="hidden sm:inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
-          >
-            <Download className="h-4 w-4" />
-          </button>
-          <button
-            type="button"
-            onClick={() => void handleSharePdf()}
-            aria-label={t.sharePdf}
-            className="hidden lg:inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
-          >
-            <Share2 className="h-4 w-4" />
-          </button>
         </div>
       </header>
+
+      {/* Read Mode Utility Bar (Search, Watermark, Properties, Night Paper, Export, Share) */}
+      {mode === 'read' && (
+        <div className="flex items-center justify-between gap-2 overflow-x-auto border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 px-3 py-1.5">
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setShowSearch((s) => !s)}
+              aria-pressed={showSearch}
+              className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-xl px-2.5 text-xs font-medium whitespace-nowrap ${
+                showSearch
+                  ? 'accent-soft-bg accent-text'
+                  : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              <Search className="h-3.5 w-3.5" />
+              <span>{t.searchInPdf}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setNightPaper((n) => !n)}
+              aria-pressed={nightPaper}
+              className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-xl px-2.5 text-xs font-medium whitespace-nowrap ${
+                nightPaper
+                  ? 'accent-soft-bg accent-text'
+                  : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              <Moon className="h-3.5 w-3.5" />
+              <span>{t.nightPaper}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (currentSnapshot.watermark) {
+                  setWmDraft(currentSnapshot.watermark);
+                }
+                setShowWatermarkModal(true);
+              }}
+              className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-xl px-2.5 text-xs font-medium whitespace-nowrap ${
+                currentSnapshot.watermark?.text
+                  ? 'accent-soft-bg accent-text'
+                  : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              <Droplets className="h-3.5 w-3.5" />
+              <span>{t.watermarkButton}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowPropertiesModal(true)}
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl px-2.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
+            >
+              <Info className="h-3.5 w-3.5" />
+              <span>{t.propertiesButton}</span>
+            </button>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => void handleExportDownload()}
+              aria-label={t.exportPdf}
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 px-2.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">{t.exportPdf}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleSharePdf()}
+              aria-label={t.sharePdf}
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 px-2.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
+            >
+              <Share2 className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">{t.sharePdf}</span>
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Expandable Search Bar */}
       {showSearch && (
@@ -645,18 +1021,214 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
 
       {/* Contextual Mode Sub-bar */}
       {mode === 'editText' && (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 px-4 py-2">
-          <p className="text-xs text-slate-600 dark:text-slate-300">
-            {t.editTextHint} ({allExtractedItems.length} {t.editableBlocksCount})
-          </p>
-          <button
-            type="button"
-            onClick={handleAddNewTextBlock}
-            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl accent-bg px-3 py-1.5 text-xs font-semibold text-white whitespace-nowrap"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            <span>{t.addNewText}</span>
-          </button>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 px-3 py-2">
+          {selectedOverlay ? (
+            <div className="flex flex-wrap items-center gap-1.5 w-full justify-between">
+              <div className="flex flex-wrap items-center gap-1">
+                <select
+                  value={selectedOverlay.fontFamily ?? 'sans'}
+                  onChange={(e) =>
+                    updateSelectedOverlay((curr) => ({
+                      ...curr,
+                      fontFamily: e.target.value as TextFontFamily,
+                    }))
+                  }
+                  aria-label={t.fontFamily}
+                  className="min-h-[34px] rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-2 text-xs font-medium text-slate-800 dark:text-slate-100"
+                >
+                  <option value="sans">{t.fontSans}</option>
+                  <option value="serif">{t.fontSerif}</option>
+                  <option value="mono">{t.fontMono}</option>
+                </select>
+
+                <div className="inline-flex items-center rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateSelectedOverlay((curr) => ({
+                        ...curr,
+                        fontSizePt: Math.max(7, Number((curr.fontSizePt - 1).toFixed(1))),
+                      }))
+                    }
+                    aria-label="Decrease font size toolbar"
+                    className="h-8 w-7 inline-flex items-center justify-center text-slate-700 dark:text-slate-200"
+                  >
+                    <Minus className="h-3.5 w-3.5" />
+                  </button>
+                  <span className="px-1.5 text-xs font-semibold tabular-nums text-slate-800 dark:text-slate-100">
+                    {selectedOverlay.fontSizePt}pt
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateSelectedOverlay((curr) => ({
+                        ...curr,
+                        fontSizePt: Math.min(72, Number((curr.fontSizePt + 1).toFixed(1))),
+                      }))
+                    }
+                    aria-label="Increase font size toolbar"
+                    className="h-8 w-7 inline-flex items-center justify-center text-slate-700 dark:text-slate-200"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateSelectedOverlay((curr) => ({...curr, bold: !curr.bold}))
+                  }
+                  aria-label={t.bold}
+                  aria-pressed={selectedOverlay.bold}
+                  className={`h-8 w-8 inline-flex items-center justify-center rounded-lg border ${
+                    selectedOverlay.bold
+                      ? 'accent-bg border-transparent text-white'
+                      : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+                  }`}
+                >
+                  <Bold className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateSelectedOverlay((curr) => ({...curr, italic: !curr.italic}))
+                  }
+                  aria-label={t.italic}
+                  aria-pressed={selectedOverlay.italic}
+                  className={`h-8 w-8 inline-flex items-center justify-center rounded-lg border ${
+                    selectedOverlay.italic
+                      ? 'accent-bg border-transparent text-white'
+                      : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+                  }`}
+                >
+                  <Italic className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateSelectedOverlay((curr) => ({
+                      ...curr,
+                      underline: !curr.underline,
+                    }))
+                  }
+                  aria-label={t.underline}
+                  aria-pressed={Boolean(selectedOverlay.underline)}
+                  className={`h-8 w-8 inline-flex items-center justify-center rounded-lg border ${
+                    selectedOverlay.underline
+                      ? 'accent-bg border-transparent text-white'
+                      : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+                  }`}
+                >
+                  <Underline className="h-3.5 w-3.5" />
+                </button>
+
+                <div className="hidden sm:inline-flex items-center gap-0.5 rounded-lg border border-slate-200 dark:border-slate-700 p-0.5">
+                  {(
+                    [
+                      {id: 'left', icon: <AlignLeft className="h-3.5 w-3.5" />, label: t.alignLeft},
+                      {
+                        id: 'center',
+                        icon: <AlignCenter className="h-3.5 w-3.5" />,
+                        label: t.alignCenter,
+                      },
+                      {id: 'right', icon: <AlignRight className="h-3.5 w-3.5" />, label: t.alignRight},
+                    ] as const
+                  ).map((al) => (
+                    <button
+                      key={al.id}
+                      type="button"
+                      onClick={() =>
+                        updateSelectedOverlay((curr) => ({...curr, align: al.id}))
+                      }
+                      aria-label={al.label}
+                      className={`h-7 w-7 inline-flex items-center justify-center rounded ${
+                        (selectedOverlay.align ?? 'left') === al.id
+                          ? 'accent-bg text-white'
+                          : 'text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      {al.icon}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex items-center gap-1 ps-1">
+                  {['#111827', '#1d4ed8', '#b91c1c', '#047857'].map((col) => (
+                    <button
+                      key={col}
+                      type="button"
+                      onClick={() =>
+                        updateSelectedOverlay((curr) => ({...curr, color: col}))
+                      }
+                      aria-label={`${t.textColor} ${col}`}
+                      className={`h-5 w-5 rounded-full border-2 ${
+                        selectedOverlay.color === col
+                          ? 'border-slate-900 dark:border-white scale-110'
+                          : 'border-transparent'
+                      }`}
+                      style={{backgroundColor: col}}
+                    />
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setEditingTextDraft(selectedOverlay)}
+                  className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 text-xs font-medium text-slate-700 dark:text-slate-200"
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                  <span>{t.textStyleMore}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDuplicateSelectedText}
+                  aria-label={t.duplicateText}
+                  className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 px-2 text-xs font-medium text-slate-700 dark:text-slate-200"
+                >
+                  <Copy className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={handleAddNewTextBlock}
+                  className="inline-flex min-h-[34px] items-center gap-1 rounded-lg accent-bg px-2.5 text-xs font-semibold text-white whitespace-nowrap"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>{t.addNewText}</span>
+                </button>
+              </div>
+            </div>
+          ) : (
+            <>
+              <p className="text-xs text-slate-600 dark:text-slate-300">
+                {t.editTextHint} ({allExtractedItems.length} {t.editableBlocksCount})
+              </p>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setIsPlacingText((p) => !p)}
+                  aria-pressed={isPlacingText}
+                  className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
+                    isPlacingText
+                      ? 'border-[var(--accent)] accent-soft-bg accent-text'
+                      : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+                  }`}
+                >
+                  <MousePointerClick className="h-3.5 w-3.5" />
+                  <span>{t.tapPageToAddText}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleAddNewTextBlock}
+                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl accent-bg px-3 py-1.5 text-xs font-semibold text-white whitespace-nowrap"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>{t.addNewText}</span>
+                </button>
+              </div>
+            </>
+          )}
         </div>
       )}
 
@@ -668,7 +1240,7 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
                 key={tool.id}
                 type="button"
                 onClick={() => setActiveAnnotationTool(tool.id)}
-                className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
                   activeAnnotationTool === tool.id
                     ? 'accent-bg text-white'
                     : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
@@ -742,45 +1314,78 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
       )}
 
       {mode === 'annotate' && (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 px-4 py-2">
-          <div className="flex flex-wrap items-center gap-1">
-            {annotationTools.map((tool) => (
-              <button
-                key={tool.id}
-                type="button"
-                onClick={() => {
-                  setActiveAnnotationTool(tool.id);
-                  if (tool.id === 'highlight') setAnnotationColor('#facc15');
-                  else if (tool.id === 'rect') setAnnotationColor('#dc2626');
-                }}
-                className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
-                  activeAnnotationTool === tool.id
-                    ? 'accent-bg text-white'
-                    : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
-                }`}
-              >
-                {tool.icon}
-                <span>{tool.label}</span>
-              </button>
-            ))}
+        <div className="space-y-2 border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 px-4 py-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1">
+              {annotationTools.map((tool) => (
+                <button
+                  key={tool.id}
+                  type="button"
+                  onClick={() => {
+                    setActiveAnnotationTool(tool.id);
+                    if (tool.id === 'highlight') setAnnotationColor('#facc15');
+                    else if (tool.id === 'rect' || tool.id === 'stamp') setAnnotationColor('#dc2626');
+                    else if (tool.id === 'checkmark') setAnnotationColor('#059669');
+                  }}
+                  className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                    activeAnnotationTool === tool.id
+                      ? 'accent-bg text-white'
+                      : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                  }`}
+                >
+                  {tool.icon}
+                  <span>{tool.label}</span>
+                </button>
+              ))}
+            </div>
+
+            <div className="flex items-center gap-2">
+              {['#facc15', '#dc2626', '#2563eb', '#059669'].map((col) => (
+                <button
+                  key={col}
+                  type="button"
+                  onClick={() => setAnnotationColor(col)}
+                  aria-label={`Annotation color ${col}`}
+                  className={`h-6 w-6 rounded-full border-2 ${
+                    annotationColor === col
+                      ? 'border-slate-900 dark:border-white scale-110'
+                      : 'border-transparent'
+                  }`}
+                  style={{backgroundColor: col}}
+                />
+              ))}
+            </div>
           </div>
 
-          <div className="flex items-center gap-2">
-            {['#facc15', '#dc2626', '#2563eb', '#059669'].map((col) => (
-              <button
-                key={col}
-                type="button"
-                onClick={() => setAnnotationColor(col)}
-                aria-label={`Annotation color ${col}`}
-                className={`h-6 w-6 rounded-full border-2 ${
-                  annotationColor === col
-                    ? 'border-slate-900 dark:border-white scale-110'
-                    : 'border-transparent'
-                }`}
-                style={{backgroundColor: col}}
+          {activeAnnotationTool === 'stamp' && (
+            <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-100 dark:border-slate-800">
+              {stampPresets.map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => setActiveStampText(preset)}
+                  className={`min-h-[30px] rounded-lg px-2.5 text-[11px] font-bold tracking-wide transition-colors ${
+                    activeStampText === preset
+                      ? 'accent-bg text-white'
+                      : 'border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+                  }`}
+                >
+                  {preset}
+                </button>
+              ))}
+              <input
+                type="text"
+                value={activeStampText}
+                onChange={(e) => setActiveStampText(e.target.value)}
+                placeholder={t.stampCustomPlaceholder}
+                aria-label={t.toolStamp}
+                className="min-h-[32px] w-36 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-2 text-xs text-slate-900 dark:text-slate-100"
               />
-            ))}
-          </div>
+              <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                {t.tapToStampHint}
+              </span>
+            </div>
+          )}
         </div>
       )}
 
@@ -809,6 +1414,7 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
                     sourcePageIndex={origIdx}
                     displayPageNumber={pos + 1}
                     totalPages={currentSnapshot.pageOps.pageOrder.length}
+                    pageWidthPt={pageInfo?.widthPt ?? 595.28}
                     rotationDeg={currentSnapshot.pageOps.rotations[pos] ?? 0}
                     renderWidthPx={renderWidthPx}
                     nightPaper={nightPaper}
@@ -816,6 +1422,8 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
                     activeAnnotationTool={activeAnnotationTool}
                     annotationColor={annotationColor}
                     annotationStroke={annotationStroke}
+                    activeStampText={activeStampText}
+                    watermark={currentSnapshot.watermark}
                     extractedItems={pageInfo?.textItems ?? []}
                     textEdits={currentSnapshot.textEdits}
                     annotations={currentSnapshot.annotations}
@@ -823,7 +1431,36 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
                     hasPendingSignature={Boolean(pendingSignature)}
                     highlightedItemIds={highlightedItemIds}
                     deletePageLabel={t.deletePageShort}
-                    onSelectTextToEdit={handleSelectTextToEdit}
+                    selectedTextId={selectedTextId}
+                    inlineEditingTextId={inlineEditingTextId}
+                    isPlacingText={isPlacingText}
+                    editLabels={{
+                      editInline: t.editInline,
+                      styleMore: t.textStyleMore,
+                      duplicate: t.duplicateText,
+                      deleteOrReset: t.deleteTextBlock,
+                    }}
+                    onSelectTextBlock={handleSelectTextBlock}
+                    onStartInlineEdit={handleStartInlineEdit}
+                    onCommitInlineText={handleCommitInlineText}
+                    onCancelInlineEdit={() => setInlineEditingTextId(null)}
+                    onMoveOrResizeTextBlock={handleMoveOrResizeTextBlock}
+                    onAdjustSelectedFontSize={(deltaPt) =>
+                      updateSelectedOverlay((curr) => ({
+                        ...curr,
+                        fontSizePt: Math.max(
+                          7,
+                          Math.min(72, Number((curr.fontSizePt + deltaPt).toFixed(1))),
+                        ),
+                      }))
+                    }
+                    onOpenInspectorForSelected={() => {
+                      const curr = getSelectedOverlay();
+                      if (curr) setEditingTextDraft(curr);
+                    }}
+                    onDuplicateSelectedText={handleDuplicateSelectedText}
+                    onDeleteSelectedText={handleDeleteSelectedText}
+                    onPlaceNewTextAt={handlePlaceNewTextAt}
                     onAddAnnotation={(ann: PdfAnnotation) => {
                       commitSnapshot((prev) => ({
                         ...prev,
@@ -837,6 +1474,14 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
                       }));
                     }}
                     onPlaceSignatureAt={handlePlaceSignatureAt}
+                    onMoveSignature={(id, xRatio, yRatio) => {
+                      commitSnapshot((prev) => ({
+                        ...prev,
+                        signatures: prev.signatures.map((s) =>
+                          s.id === id ? {...s, xRatio, yRatio} : s,
+                        ),
+                      }));
+                    }}
                     onDeleteSignature={(id: string) => {
                       commitSnapshot((prev) => ({
                         ...prev,
@@ -1003,6 +1648,226 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
         />
       )}
 
+      {showWatermarkModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-label={t.watermarkTitle}
+        >
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              commitSnapshot((prev) => ({
+                ...prev,
+                watermark: wmDraft.text.trim() ? {...wmDraft} : null,
+              }));
+              setShowWatermarkModal(false);
+            }}
+            className="w-full max-w-sm rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-2xl space-y-4"
+          >
+            <div className="flex items-center justify-between pb-2 border-b border-slate-200 dark:border-slate-800">
+              <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                {t.watermarkTitle}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowWatermarkModal(false)}
+                aria-label={t.close}
+                className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-xl text-slate-500"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                {t.watermarkTextLabel}
+              </label>
+              <input
+                type="text"
+                value={wmDraft.text}
+                onChange={(e) => setWmDraft((d) => ({...d, text: e.target.value}))}
+                placeholder={t.watermarkPlaceholder}
+                autoFocus
+                className="min-h-[44px] w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 text-sm text-slate-900 dark:text-slate-100"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                  {t.watermarkOpacityLabel} ({Math.round(wmDraft.opacity * 100)}%)
+                </label>
+                <input
+                  type="range"
+                  min={0.08}
+                  max={0.45}
+                  step={0.02}
+                  value={wmDraft.opacity}
+                  onChange={(e) =>
+                    setWmDraft((d) => ({...d, opacity: Number(e.target.value)}))
+                  }
+                  className="w-full accent-[var(--accent-primary)]"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                  {t.watermarkSizeLabel} ({wmDraft.fontSizePt}pt)
+                </label>
+                <input
+                  type="range"
+                  min={22}
+                  max={72}
+                  step={2}
+                  value={wmDraft.fontSizePt}
+                  onChange={(e) =>
+                    setWmDraft((d) => ({...d, fontSizePt: Number(e.target.value)}))
+                  }
+                  className="w-full accent-[var(--accent-primary)]"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              {['#64748b', '#dc2626', '#2563eb', '#059669'].map((col) => (
+                <button
+                  key={col}
+                  type="button"
+                  onClick={() => setWmDraft((d) => ({...d, color: col}))}
+                  aria-label={`Watermark color ${col}`}
+                  className={`h-7 w-7 rounded-full border-2 ${
+                    wmDraft.color === col
+                      ? 'border-slate-900 dark:border-white scale-110'
+                      : 'border-transparent'
+                  }`}
+                  style={{backgroundColor: col}}
+                />
+              ))}
+            </div>
+
+            <div className="flex items-center justify-between gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => {
+                  commitSnapshot((prev) => ({...prev, watermark: null}));
+                  setShowWatermarkModal(false);
+                }}
+                className="min-h-[42px] rounded-xl border border-red-200 dark:border-red-900/50 px-3 text-xs font-semibold text-red-600 dark:text-red-400"
+              >
+                {t.removeWatermark}
+              </button>
+              <button
+                type="submit"
+                className="min-h-[42px] flex-1 rounded-xl accent-bg px-4 text-xs font-semibold text-white"
+              >
+                {t.applyWatermark}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {showPropertiesModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-label={t.propertiesTitle}
+        >
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              setMetadataDirty(true);
+              setShowPropertiesModal(false);
+              showToast(t.propertiesSavedNotice);
+            }}
+            className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-2xl space-y-3"
+          >
+            <div className="flex items-center justify-between pb-2 border-b border-slate-200 dark:border-slate-800">
+              <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                {t.propertiesTitle}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowPropertiesModal(false)}
+                aria-label={t.close}
+                className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-xl text-slate-500"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                {t.docTitleLabel}
+              </label>
+              <input
+                type="text"
+                value={metadata.title}
+                onChange={(e) => setMetadata((m) => ({...m, title: e.target.value}))}
+                className="min-h-[40px] w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 text-sm text-slate-900 dark:text-slate-100"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                {t.docAuthorLabel}
+              </label>
+              <input
+                type="text"
+                value={metadata.author}
+                onChange={(e) => setMetadata((m) => ({...m, author: e.target.value}))}
+                className="min-h-[40px] w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 text-sm text-slate-900 dark:text-slate-100"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                {t.docSubjectLabel}
+              </label>
+              <input
+                type="text"
+                value={metadata.subject}
+                onChange={(e) => setMetadata((m) => ({...m, subject: e.target.value}))}
+                className="min-h-[40px] w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 text-sm text-slate-900 dark:text-slate-100"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                {t.docKeywordsLabel}
+              </label>
+              <input
+                type="text"
+                value={metadata.keywords}
+                onChange={(e) => setMetadata((m) => ({...m, keywords: e.target.value}))}
+                className="min-h-[40px] w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 text-sm text-slate-900 dark:text-slate-100"
+              />
+            </div>
+
+            {currentSha256 && (
+              <div className="rounded-xl bg-slate-50 dark:bg-slate-950 px-3 py-2 text-[11px] font-mono text-slate-600 dark:text-slate-400 break-all">
+                {t.documentHashLabel}: {currentSha256}
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setShowPropertiesModal(false)}
+                className="min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 px-4 text-xs font-semibold text-slate-700 dark:text-slate-200"
+              >
+                {t.close}
+              </button>
+              <button
+                type="submit"
+                className="min-h-[40px] rounded-xl accent-bg px-4 text-xs font-semibold text-white"
+              >
+                {t.saveProperties}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
       {editingTextDraft && (
         <TextEditModal
           t={t}
@@ -1013,6 +1878,35 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
               ...prev,
               textEdits: mergeTextOverlay(prev.textEdits, updated),
             }));
+            setSelectedTextId(updated.id);
+            setEditingTextDraft(null);
+          }}
+          onDuplicate={(item) => {
+            const clamped = clampMovedTextBox(
+              item.xRatio + 0.03,
+              item.yRatio + 0.035,
+              item.widthRatio,
+              item.heightRatio,
+            );
+            const dupId = `new-txt-${Date.now()}`;
+            const copy: TextEditOverlay = {
+              ...item,
+              id: dupId,
+              sourceItemId: undefined,
+              coverXRatio: undefined,
+              coverYRatio: undefined,
+              coverWidthRatio: undefined,
+              coverHeightRatio: undefined,
+              xRatio: clamped.xRatio,
+              yRatio: clamped.yRatio,
+              isNew: true,
+              coverBackground: false,
+            };
+            commitSnapshot((prev) => ({
+              ...prev,
+              textEdits: [...prev.textEdits, copy],
+            }));
+            setSelectedTextId(dupId);
             setEditingTextDraft(null);
           }}
           onRevertOrDelete={(id) => {
@@ -1020,6 +1914,7 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
               ...prev,
               textEdits: prev.textEdits.filter((e) => e.id !== id),
             }));
+            setSelectedTextId(null);
             setEditingTextDraft(null);
           }}
         />
@@ -1029,10 +1924,12 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
         <SignatureModal
           t={t}
           savedSignatures={savedSignatures}
+          defaultSignerName={defaultSignerName}
           requirePin={requirePinToSign}
           signingPinHash={signingPinHash}
           pinUnlocked={pinUnlocked}
           onUnlockPin={() => setPinUnlocked(true)}
+          onDeleteSignature={onDeleteSignature}
           onClose={() => setShowSignatureModal(false)}
           onConfirmSignature={async (payload) => {
             if (payload.saveForReuse) {
@@ -1059,10 +1956,16 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
               pageOps: movePageInOrder(prev.pageOps, fromPos, toPos),
             }));
           }}
-          onRotatePage={(pos) => {
+          onRotatePage={(pos, deltaDegrees = 90) => {
             commitSnapshot((prev) => ({
               ...prev,
-              pageOps: rotatePageAtPosition(prev.pageOps, pos, 90),
+              pageOps: rotatePageAtPosition(prev.pageOps, pos, deltaDegrees),
+            }));
+          }}
+          onDuplicatePage={(pos) => {
+            commitSnapshot((prev) => ({
+              ...prev,
+              pageOps: duplicatePageAtPosition(prev.pageOps, pos),
             }));
           }}
           onInsertBlankAfter={(pos) => {
@@ -1072,6 +1975,7 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
             }));
           }}
           onDeletePage={(pos) => handleDeletePagePos(pos)}
+          onExtractPages={(positions) => void handleExtractPages(positions)}
           onMergePdfFile={(f) => {
             void handleMergePdfFile(f);
             setShowOrganizer(false);

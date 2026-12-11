@@ -1,14 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  calculateCssFontSizePx,
+  calculatePdfLineBaselineY,
+  clampMovedTextBox,
   createInitialPageOps,
+  createOverlayFromExtracted,
   deletePageAtPosition,
+  duplicatePageAtPosition,
   formatFileSize,
   hashPinSync,
   insertBlankPageAfter,
   mergeTextOverlay,
   movePageInOrder,
   normalizeRect,
+  parsePageRanges,
   rotatePageAtPosition,
   searchExtractedText,
 } from './pdfGeometry';
@@ -107,3 +113,63 @@ test('hashPinSync produces consistent non-plaintext hashes', () => {
   assert.notEqual(h1, h3);
   assert.ok(!h1.includes('1234'));
 });
+
+test('text scaling, baseline alignment, clamping, and original cover preservation stay exact', () => {
+  // Font scaling uses actual PDF page width in points
+  assert.equal(calculateCssFontSizePx(12, 612, 612), 12);
+  assert.equal(calculateCssFontSizePx(12, 760, 595.28), (12 * 760) / 595.28);
+
+  // Baseline round-trips exact topY = baselineY - fontHeight * 0.85
+  const pageH = 841.89;
+  const fontSize = 14;
+  const origBaselinePdfY = 680;
+  const viewportBaselineY = pageH - origBaselinePdfY;
+  const topY = viewportBaselineY - fontSize * 0.85;
+  const yRatio = topY / pageH;
+  const savedBaselineY = calculatePdfLineBaselineY(pageH, yRatio, fontSize, 0, 1.2);
+  assert.ok(Math.abs(savedBaselineY - origBaselinePdfY) < 1e-6);
+
+  // Second line shifts down by fontSize * 1.2
+  const secondLineY = calculatePdfLineBaselineY(pageH, yRatio, fontSize, 1, 1.2);
+  assert.ok(Math.abs(secondLineY - (origBaselinePdfY - fontSize * 1.2)) < 1e-6);
+
+  // Moving an extracted overlay preserves cover box at original position
+  const overlay = createOverlayFromExtracted({
+    id: 'p0-t1',
+    pageIndex: 0,
+    originalText: 'Client Name',
+    xRatio: 0.1,
+    yRatio: 0.2,
+    widthRatio: 0.25,
+    heightRatio: 0.02,
+    fontSizePt: 12,
+    isBold: true,
+    isItalic: false,
+  });
+  const moved = clampMovedTextBox(0.5, 0.7, overlay.widthRatio, overlay.heightRatio);
+  assert.equal(moved.xRatio, 0.5);
+  assert.equal(moved.yRatio, 0.7);
+  assert.equal(overlay.coverXRatio, 0.1);
+  assert.equal(overlay.coverYRatio, 0.2);
+
+  // Out-of-bounds moves stay clamped within page
+  const clamped = clampMovedTextBox(-0.2, 1.4, 0.2, 0.05);
+  assert.equal(clamped.xRatio, 0);
+  assert.ok(clamped.yRatio <= 1 - 0.05);
+});
+
+test('duplicatePageAtPosition and parsePageRanges work reliably', () => {
+  let state = createInitialPageOps(3);
+  state = rotatePageAtPosition(state, 1, 90);
+  state = duplicatePageAtPosition(state, 1);
+  assert.deepEqual(state.pageOrder, [0, 1, 1, 2]);
+  assert.equal(state.rotations[1], 90);
+  assert.equal(state.rotations[2], 90);
+
+  assert.deepEqual(parsePageRanges('all', 4), [0, 1, 2, 3]);
+  assert.deepEqual(parsePageRanges('1-2, 4', 5), [0, 1, 3]);
+  assert.deepEqual(parsePageRanges('3-1', 5), [0, 1, 2]);
+  assert.deepEqual(parsePageRanges('invalid', 3), [0, 1, 2]);
+});
+
+
