@@ -53,6 +53,14 @@ export default function App() {
     root.dir = isRtl ? 'rtl' : 'ltr';
     root.lang = settings.language;
     saveSettings(settings);
+    const androidBridge = (
+      window as unknown as {
+        AndroidPdfBridge?: {
+          setSystemDarkMode?: (dark: boolean) => void;
+        };
+      }
+    ).AndroidPdfBridge;
+    androidBridge?.setSystemDarkMode?.(settings.darkMode);
   }, [settings, isRtl]);
 
   const addSampleDocument = async (): Promise<StoredPdfFile> => {
@@ -382,8 +390,8 @@ export default function App() {
   return (
     <div className="min-h-dvh flex flex-col bg-[#f6f7f9] dark:bg-[#0f1216] text-slate-900 dark:text-slate-100">
       {/* Compact Top App Bar */}
-      <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-4 border-b border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/90 px-4 backdrop-blur-md">
-        <div className="mx-auto flex w-full max-w-5xl items-center justify-between gap-4">
+      <header className="sticky top-0 z-30 border-b border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/90 px-4 backdrop-blur-md pt-safe">
+        <div className="mx-auto flex h-14 w-full max-w-5xl items-center justify-between gap-4">
           <div className="flex items-center gap-2.5 shrink-0">
             <img
               src={APP_ICON_URL}

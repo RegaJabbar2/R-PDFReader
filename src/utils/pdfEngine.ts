@@ -420,7 +420,7 @@ export async function createBlankPdfDocument(
   const page = doc.addPage([595.28, 841.89]);
   drawBlankPageTemplateOnPdfPage(page, template);
   doc.setTitle(title);
-  doc.setProducer('R-PDFReader v0.2.0');
+  doc.setProducer('RPDF-Editor v0.2.0');
   const bytes = await doc.save();
   const sha256 = await computeSha256Hex(bytes);
   return {bytes, sha256, pageCount: 1};
@@ -917,14 +917,14 @@ export async function savePdfWithEdits(params: {
         .filter(Boolean),
     );
   }
-  outDoc.setProducer('R-PDFReader v0.2.0');
+  outDoc.setProducer('RPDF-Editor v0.2.0');
   if (params.metadata?.author?.trim()) {
     outDoc.setAuthor(params.metadata.author.trim());
   } else if (params.signatures.length > 0) {
     const signers = params.signatures.map((s) => s.signerName).join(', ');
     outDoc.setAuthor(signers);
     if (!params.metadata?.keywords?.trim()) {
-      outDoc.setKeywords(['digitally-signed-offline', 'r-pdfreader']);
+      outDoc.setKeywords(['digitally-signed-offline', 'rpdf-editor']);
     }
   }
 
@@ -960,7 +960,7 @@ export async function extractPagesToPdf(
     }
   }
   outDoc.setTitle(title);
-  outDoc.setProducer('R-PDFReader v0.2.0');
+  outDoc.setProducer('RPDF-Editor v0.2.0');
   const bytes = await outDoc.save();
   const sha256 = await computeSha256Hex(bytes);
   return {bytes, sha256, pageCount: outDoc.getPageCount()};
@@ -1083,7 +1083,7 @@ export async function createSampleEditablePdf(): Promise<{
   });
 
   doc.setTitle('Sample_Service_Agreement.pdf');
-  doc.setProducer('R-PDFReader v0.2.0');
+  doc.setProducer('RPDF-Editor v0.2.0');
   const bytes = await doc.save();
   const sha256 = await computeSha256Hex(bytes);
   return {bytes, sha256, pageCount: 2};
@@ -1195,7 +1195,7 @@ export async function combineMultiplePdfs(
   }
 
   outDoc.setTitle(outputTitle);
-  outDoc.setProducer('R-PDFReader v0.2.0');
+  outDoc.setProducer('RPDF-Editor v0.2.0');
   const bytes = await outDoc.save();
   const sha256 = await computeSha256Hex(bytes);
   return {bytes, pageCount: outDoc.getPageCount(), sha256};
@@ -1303,7 +1303,7 @@ export async function createSampleScanDataUrl(): Promise<string> {
 
   ctx.fillStyle = '#475569';
   ctx.font = '22px system-ui, sans-serif';
-  ctx.fillText('Captured via R-PDFReader v0.2.0 Offline Scanner', 96, 190);
+  ctx.fillText('Captured via RPDF-Editor v0.2.0 Offline Scanner', 96, 190);
   ctx.fillText('Date: 2026-12-12   Ref: #SCN-4092', 96, 232);
 
   ctx.fillStyle = '#e2e8f0';
@@ -1362,7 +1362,7 @@ export async function scannedPagesToPdf(
     });
   }
   doc.setTitle(title);
-  doc.setProducer('R-PDFReader v0.2.0 Offline Scanner');
+  doc.setProducer('RPDF-Editor v0.2.0 Offline Scanner');
   const bytes = await doc.save();
   const sha256 = await computeSha256Hex(bytes);
   return {bytes, sha256, pageCount: doc.getPageCount()};

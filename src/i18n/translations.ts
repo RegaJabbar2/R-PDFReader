@@ -295,7 +295,7 @@ export interface TranslationStrings {
 }
 
 const en: TranslationStrings = {
-  appName: 'R-PDFReader',
+  appName: 'RPDF-Editor',
   versionLabel: 'Version 0.2.0',
   createdByText: 'Created by Rega Jabbar',
   aboutSection: 'About',
@@ -332,7 +332,7 @@ const en: TranslationStrings = {
   clearAllFiles: 'Clear All',
   confirmClearAll: 'Confirm Clear All',
   installApp: 'Install App',
-  installIosTitle: 'Install R-PDFReader',
+  installIosTitle: 'Install RPDF-Editor',
   installIosStep1: 'Tap the Share button in your browser toolbar.',
   installIosStep2: 'Choose Add to Home Screen.',
   close: 'Close',
@@ -585,7 +585,7 @@ const en: TranslationStrings = {
 };
 
 const ku: TranslationStrings = {
-  appName: 'R-PDFReader',
+  appName: 'RPDF-Editor',
   versionLabel: 'وەشانی 0.2.0',
   createdByText: 'Created by Rega Jabbar',
   aboutSection: 'دەربارە',
@@ -622,7 +622,7 @@ const ku: TranslationStrings = {
   clearAllFiles: 'سڕینەوەی هەمووی',
   confirmClearAll: 'دڵنیایت لە سڕینەوەی هەمووی؟',
   installApp: 'دامەزراندنی ئەپ',
-  installIosTitle: 'دامەزراندنی R-PDFReader',
+  installIosTitle: 'دامەزراندنی RPDF-Editor',
   installIosStep1: 'پەنجە بنێ بە دوگمەی Share لە وێبگەڕەکەت.',
   installIosStep2: 'Add to Home Screen هەڵبژێرە.',
   close: 'داخستن',

@@ -1,6 +1,6 @@
 {
 	"appId": "com.rpdfreader.app",
-	"appName": "R-PDFReader",
+	"appName": "RPDF-Editor",
 	"webDir": "dist",
 	"server": {
 		"androidScheme": "https"

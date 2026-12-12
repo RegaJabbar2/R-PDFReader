@@ -21,8 +21,8 @@ export default defineConfig(() => {
         ],
         manifest: {
           id: '/',
-          name: 'R-PDFReader',
-          short_name: 'R-PDFReader',
+          name: 'RPDF-Editor',
+          short_name: 'RPDF-Editor',
           description:
             'Offline PDF reader, text editor, drawing tool, document scanner, combiner, and secure signer.',
           theme_color: '#3b5bdb',

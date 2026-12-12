@@ -87,7 +87,7 @@ define(['./workbox-7e5eb42b'], (function (workbox) { 'use strict';
     "revision": "a185ebb970482e0fdfde2a5ca6b2605b"
   }, {
     "url": "index.html",
-    "revision": "35770757d7e4eee6fc17c90f090f7250"
+    "revision": "b865d6ba9e5f8b830122d3aa2dd9a8cf"
   }, {
     "url": "icon.svg",
     "revision": "f7be00eff26ac7661829ca19029bc72e"
@@ -101,10 +101,10 @@ define(['./workbox-7e5eb42b'], (function (workbox) { 'use strict';
     "url": "assets/pdf.worker.min-CIqJB0yW.mjs",
     "revision": null
   }, {
-    "url": "assets/index-ClAMxs0m.css",
+    "url": "assets/index-kbIo6Zbr.js",
     "revision": null
   }, {
-    "url": "assets/index-Bp0ojXm4.js",
+    "url": "assets/index-DMzp4RjQ.css",
     "revision": null
   }, {
     "url": "assets/aistudio/Gemini_Generated_Image_26m46o26m46o26m4_0bee538e.jpeg",
@@ -126,7 +126,7 @@ define(['./workbox-7e5eb42b'], (function (workbox) { 'use strict';
     "revision": "256012ab734765442d5b352a0eaae7cf"
   }, {
     "url": "manifest.webmanifest",
-    "revision": "116c14ac2a63d78417e64fd429ac6808"
+    "revision": "c4a6076fc843448e11bf9a5fc6786be4"
   }], {});
   workbox.cleanupOutdatedCaches();
   workbox.registerRoute(new workbox.NavigationRoute(workbox.createHandlerBoundToURL("/index.html")));
