@@ -10,6 +10,7 @@ import {
   duplicatePageAtPosition,
   findAndReplaceTextOverlays,
   formatFileSize,
+  getFontFamilyCssStack,
   hashPinSync,
   insertBlankPageAfter,
   mergeTextOverlay,
@@ -200,4 +201,43 @@ test('duplicatePageAtPosition and parsePageRanges work reliably', () => {
   assert.deepEqual(parsePageRanges('1-2, 4', 5), [0, 1, 3]);
   assert.deepEqual(parsePageRanges('3-1', 5), [0, 1, 2]);
   assert.deepEqual(parsePageRanges('invalid', 3), [0, 1, 2]);
+});
+
+test('createOverlayFromExtracted and getFontFamilyCssStack preserve PDF font identity and color', () => {
+  const serifItem = {
+    id: 'p0-serif',
+    pageIndex: 0,
+    originalText: 'Legal Header',
+    xRatio: 0.12,
+    yRatio: 0.15,
+    widthRatio: 0.3,
+    heightRatio: 0.025,
+    fontSizePt: 14,
+    isBold: true,
+    isItalic: false,
+    fontFamily: 'serif' as const,
+    fontName: 'Times New Roman',
+    textColor: '#1d4ed8',
+  };
+  const overlay = createOverlayFromExtracted(serifItem);
+  assert.equal(overlay.fontFamily, 'original');
+  assert.equal(overlay.fallbackFontFamily, 'serif');
+  assert.equal(overlay.sourceFontName, 'Times New Roman');
+  assert.equal(overlay.color, '#1d4ed8');
+
+  const stack = getFontFamilyCssStack(overlay.fontFamily, overlay.sourceFontName, overlay.fallbackFontFamily);
+  assert.ok(stack.includes('Times New Roman'));
+  assert.ok(stack.includes('serif'));
+
+  const georgiaStack = getFontFamilyCssStack('georgia');
+  assert.ok(georgiaStack.startsWith('Georgia'));
+
+  const arabicStack = getFontFamilyCssStack('arabic');
+  assert.ok(arabicStack.includes('Noto Sans Arabic'));
+
+  const replaced = findAndReplaceTextOverlays([serifItem], [], 'Legal', 'Signed', true);
+  assert.equal(replaced.replacedCount, 1);
+  assert.equal(replaced.nextEdits[0]?.sourceFontName, 'Times New Roman');
+  assert.equal(replaced.nextEdits[0]?.fontFamily, 'original');
+  assert.equal(replaced.nextEdits[0]?.color, '#1d4ed8');
 });

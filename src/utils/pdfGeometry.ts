@@ -405,7 +405,49 @@ export function parsePageRanges(rangeText: string, totalPages: number): number[]
   return indices.length > 0 ? indices : Array.from({length: max}, (_, i) => i);
 }
 
+export function getFontFamilyCssStack(
+  family?: TextEditOverlay['fontFamily'],
+  fontName?: string,
+  fallbackFamily?: TextEditOverlay['fontFamily'],
+): string {
+  const effectiveFamily =
+    family === 'original' && fallbackFamily && fallbackFamily !== 'original'
+      ? fallbackFamily
+      : family;
+  const quotedCustom =
+    fontName && fontName.trim()
+      ? `"${fontName.replace(/["\\]/g, '').trim()}", `
+      : '';
+  switch (effectiveFamily) {
+    case 'serif':
+      return `${quotedCustom}"Times New Roman", Times, Georgia, "Noto Sans Arabic", serif`;
+    case 'mono':
+      return `${quotedCustom}"Courier New", Courier, Consolas, monospace`;
+    case 'calibri':
+      return `${quotedCustom}Calibri, Carlito, "Plus Jakarta Sans", "Segoe UI", sans-serif`;
+    case 'georgia':
+      return `${quotedCustom}Georgia, "Times New Roman", serif`;
+    case 'garamond':
+      return `${quotedCustom}"EB Garamond", Garamond, "Times New Roman", serif`;
+    case 'palatino':
+      return `${quotedCustom}"Palatino Linotype", "Book Antiqua", Palatino, Georgia, serif`;
+    case 'trebuchet':
+      return `${quotedCustom}"Trebuchet MS", "Plus Jakarta Sans", sans-serif`;
+    case 'verdana':
+      return `${quotedCustom}Verdana, Geneva, sans-serif`;
+    case 'tahoma':
+      return `${quotedCustom}Tahoma, Geneva, "Noto Sans Arabic", sans-serif`;
+    case 'arabic':
+      return `${quotedCustom}"Noto Sans Arabic", "Noto Naskh Arabic", Tahoma, Arial, sans-serif`;
+    case 'original':
+    case 'sans':
+    default:
+      return `${quotedCustom}"Plus Jakarta Sans", Helvetica, Arial, "Noto Sans Arabic", sans-serif`;
+  }
+}
+
 export function createOverlayFromExtracted(item: ExtractedTextItem): TextEditOverlay {
+  const detectedFamily = item.fontFamily ?? 'sans';
   return {
     id: `edit-${item.id}`,
     sourceItemId: item.id,
@@ -421,9 +463,11 @@ export function createOverlayFromExtracted(item: ExtractedTextItem): TextEditOve
     coverWidthRatio: item.widthRatio,
     coverHeightRatio: item.heightRatio,
     fontSizePt: item.fontSizePt,
-    fontFamily: 'sans',
+    fontFamily: item.fontName ? 'original' : detectedFamily,
+    fallbackFontFamily: detectedFamily,
+    sourceFontName: item.fontName,
     align: 'left',
-    color: '#111827',
+    color: item.textColor || '#111827',
     backgroundColor: 'transparent',
     opacity: 1,
     bold: item.isBold,

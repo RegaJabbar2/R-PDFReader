@@ -4,6 +4,7 @@ import {
   ChevronLeft,
   ChevronRight,
   FilePlus2,
+  Flashlight,
   ImagePlus,
   RefreshCw,
   RotateCw,
@@ -12,7 +13,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import type {TranslationStrings} from '../i18n/translations';
-import type {ScanFilter, ScannedPage, ScanPaperSize} from '../types/pdf';
+import type {ScanFilter, ScannedPage, ScanPaperSize, ScanQuality} from '../types/pdf';
 import {
   createSampleScanDataUrl,
   processScannedImage,
@@ -32,8 +33,12 @@ export const ScanView: React.FC<ScanViewProps> = ({t, onPdfCreated}) => {
   const [cameraReady, setCameraReady] = useState(false);
   const [cameraFailed, setCameraFailed] = useState(false);
   const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment');
+  const [torchAvailable, setTorchAvailable] = useState(false);
+  const [torchEnabled, setTorchEnabled] = useState(false);
+  const [focusPulse, setFocusPulse] = useState(false);
   const [scannedPages, setScannedPages] = useState<ScannedPage[]>([]);
   const [activeFilter, setActiveFilter] = useState<ScanFilter>('document_bw');
+  const [scanQuality, setScanQuality] = useState<ScanQuality>('hd');
   const [brightness, setBrightness] = useState(0);
   const [contrast, setContrast] = useState(12);
   const [trimPercent, setTrimPercent] = useState(0);
@@ -54,15 +59,55 @@ export const ScanView: React.FC<ScanViewProps> = ({t, onPdfCreated}) => {
         return;
       }
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: {facingMode: {ideal: facingMode}},
-          audio: false,
-        });
+        let stream: MediaStream;
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: {
+              facingMode: {ideal: facingMode},
+              width: {ideal: 3840, min: 1280},
+              height: {ideal: 2160, min: 720},
+            },
+            audio: false,
+          });
+        } catch {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: {facingMode: {ideal: facingMode}},
+            audio: false,
+          });
+        }
+
         if (!active) {
           stream.getTracks().forEach((tr) => tr.stop());
           return;
         }
         streamRef.current = stream;
+
+        const videoTrack = stream.getVideoTracks()[0];
+        if (videoTrack && typeof videoTrack.getCapabilities === 'function') {
+          const caps = videoTrack.getCapabilities() as MediaTrackCapabilities & {
+            width?: {max?: number};
+            height?: {max?: number};
+            focusMode?: string[];
+            torch?: boolean;
+          };
+          setTorchAvailable(Boolean(caps.torch));
+          setTorchEnabled(false);
+          const nextConstraints: MediaTrackConstraints = {};
+          if (caps.width?.max && caps.height?.max) {
+            nextConstraints.width = {ideal: caps.width.max};
+            nextConstraints.height = {ideal: caps.height.max};
+          }
+          if (caps.focusMode?.includes('continuous')) {
+            (nextConstraints as Record<string, unknown>).focusMode = 'continuous';
+          }
+          if (Object.keys(nextConstraints).length > 0) {
+            await videoTrack.applyConstraints(nextConstraints).catch(() => undefined);
+          }
+        } else {
+          setTorchAvailable(false);
+          setTorchEnabled(false);
+        }
+
         if (videoRef.current) {
           videoRef.current.srcObject = stream;
           await videoRef.current.play().catch(() => undefined);
@@ -73,6 +118,8 @@ export const ScanView: React.FC<ScanViewProps> = ({t, onPdfCreated}) => {
         if (active) {
           setCameraReady(false);
           setCameraFailed(true);
+          setTorchAvailable(false);
+          setTorchEnabled(false);
         }
       }
     };
@@ -87,17 +134,54 @@ export const ScanView: React.FC<ScanViewProps> = ({t, onPdfCreated}) => {
     };
   }, [facingMode]);
 
+  const handleToggleTorch = async () => {
+    const track = streamRef.current?.getVideoTracks()[0];
+    if (!track || !torchAvailable) return;
+    const next = !torchEnabled;
+    try {
+      await track.applyConstraints({
+        advanced: [{torch: next} as MediaTrackConstraintSet],
+      });
+      setTorchEnabled(next);
+    } catch {
+      // Hardware may disallow torch in current camera state
+    }
+  };
+
+  const handleTapToFocus = async () => {
+    if (!cameraReady) return;
+    setFocusPulse(true);
+    window.setTimeout(() => setFocusPulse(false), 650);
+    const track = streamRef.current?.getVideoTracks()[0];
+    if (!track || typeof track.getCapabilities !== 'function') return;
+    const caps = track.getCapabilities() as MediaTrackCapabilities & {focusMode?: string[]};
+    if (caps.focusMode?.includes('single-shot')) {
+      await track
+        .applyConstraints({advanced: [{focusMode: 'single-shot'} as MediaTrackConstraintSet]})
+        .catch(() => undefined);
+    }
+    if (caps.focusMode?.includes('continuous')) {
+      window.setTimeout(() => {
+        void track
+          .applyConstraints({advanced: [{focusMode: 'continuous'} as MediaTrackConstraintSet]})
+          .catch(() => undefined);
+      }, 450);
+    }
+  };
+
   const reprocessAll = async (
     pages: ScannedPage[],
     nextFilter: ScanFilter,
     nextBrightness: number,
     nextContrast: number,
     nextTrim: number,
+    nextQuality: ScanQuality = scanQuality,
   ) => {
     const updated = await Promise.all(
       pages.map(async (p) => ({
         ...p,
         filter: nextFilter,
+        quality: nextQuality,
         brightness: nextBrightness,
         contrast: nextContrast,
         trimPercent: nextTrim,
@@ -108,6 +192,7 @@ export const ScanView: React.FC<ScanViewProps> = ({t, onPdfCreated}) => {
           nextBrightness,
           nextContrast,
           nextTrim,
+          nextQuality,
         ),
       })),
     );
@@ -122,6 +207,7 @@ export const ScanView: React.FC<ScanViewProps> = ({t, onPdfCreated}) => {
       brightness,
       contrast,
       trimPercent,
+      scanQuality,
     );
     const id = `scan-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     setScannedPages((prev) => [
@@ -131,6 +217,7 @@ export const ScanView: React.FC<ScanViewProps> = ({t, onPdfCreated}) => {
         originalDataUrl: rawUrl,
         processedDataUrl: processed,
         filter: activeFilter,
+        quality: scanQuality,
         rotation: 0,
         brightness,
         contrast,
@@ -139,16 +226,55 @@ export const ScanView: React.FC<ScanViewProps> = ({t, onPdfCreated}) => {
     ]);
   };
 
+  const blobToDataUrl = (blob: Blob): Promise<string> =>
+    new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (typeof reader.result === 'string') resolve(reader.result);
+        else reject(new Error('Failed to read captured photo'));
+      };
+      reader.onerror = () => reject(new Error('Failed to read captured photo'));
+      reader.readAsDataURL(blob);
+    });
+
   const handleCaptureCamera = async () => {
     const video = videoRef.current;
-    if (!video || !cameraReady || video.videoWidth === 0) return;
+    if (!cameraReady) return;
+
+    // Prefer native hardware full-resolution still photo via ImageCapture when available
+    const track = streamRef.current?.getVideoTracks()[0];
+    const ImageCaptureCtor = (
+      window as unknown as {
+        ImageCapture?: new (track: MediaStreamTrack) => {
+          takePhoto: () => Promise<Blob>;
+        };
+      }
+    ).ImageCapture;
+
+    if (track && ImageCaptureCtor) {
+      try {
+        const capturer = new ImageCaptureCtor(track);
+        const photoBlob = await capturer.takePhoto();
+        if (photoBlob && photoBlob.size > 0) {
+          const dataUrl = await blobToDataUrl(photoBlob);
+          await addRawDataUrl(dataUrl);
+          return;
+        }
+      } catch {
+        // Fallback smoothly to full-resolution video frame capture
+      }
+    }
+
+    if (!video || video.videoWidth === 0) return;
     const canvas = document.createElement('canvas');
     canvas.width = video.videoWidth;
     canvas.height = video.videoHeight;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-    await addRawDataUrl(canvas.toDataURL('image/jpeg', 0.92));
+    await addRawDataUrl(canvas.toDataURL('image/jpeg', 0.98));
   };
 
   const handleSampleScan = async () => {
@@ -173,7 +299,14 @@ export const ScanView: React.FC<ScanViewProps> = ({t, onPdfCreated}) => {
 
   const handleFilterChange = async (filter: ScanFilter) => {
     setActiveFilter(filter);
-    await reprocessAll(scannedPages, filter, brightness, contrast, trimPercent);
+    await reprocessAll(scannedPages, filter, brightness, contrast, trimPercent, scanQuality);
+  };
+
+  const handleQualityChange = async (quality: ScanQuality) => {
+    setScanQuality(quality);
+    if (scannedPages.length > 0) {
+      await reprocessAll(scannedPages, activeFilter, brightness, contrast, trimPercent, quality);
+    }
   };
 
   const handleRotatePage = async (id: string) => {
@@ -191,6 +324,7 @@ export const ScanView: React.FC<ScanViewProps> = ({t, onPdfCreated}) => {
             p.brightness ?? brightness,
             p.contrast ?? contrast,
             p.trimPercent ?? trimPercent,
+            p.quality ?? scanQuality,
           ),
         };
       }),
@@ -257,6 +391,22 @@ export const ScanView: React.FC<ScanViewProps> = ({t, onPdfCreated}) => {
           {t.scanTitle}
         </h2>
         <div className="flex flex-wrap items-center gap-2">
+          {torchAvailable && (
+            <button
+              type="button"
+              onClick={() => void handleToggleTorch()}
+              aria-pressed={torchEnabled}
+              aria-label={t.flashToggle}
+              className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl border px-3 py-2 text-sm font-medium transition-colors whitespace-nowrap ${
+                torchEnabled
+                  ? 'border-[var(--accent-primary)] accent-bg text-white'
+                  : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800'
+              }`}
+            >
+              <Flashlight className="h-4 w-4" aria-hidden="true" />
+              <span>{t.flashToggle}</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setFacingMode((m) => (m === 'environment' ? 'user' : 'environment'))}
@@ -292,7 +442,9 @@ export const ScanView: React.FC<ScanViewProps> = ({t, onPdfCreated}) => {
               ref={videoRef}
               playsInline
               muted
-              className={`h-full w-full object-cover ${cameraReady ? 'block' : 'hidden'}`}
+              onClick={() => void handleTapToFocus()}
+              title={t.tapToFocusHint}
+              className={`h-full w-full object-cover cursor-pointer ${cameraReady ? 'block' : 'hidden'}`}
             />
 
             {!cameraReady && (
@@ -309,6 +461,9 @@ export const ScanView: React.FC<ScanViewProps> = ({t, onPdfCreated}) => {
 
             {/* Document Alignment Framing Guides */}
             <div className="pointer-events-none absolute inset-6 border border-white/25 rounded-lg" />
+            {focusPulse && (
+              <div className="pointer-events-none absolute h-16 w-16 rounded-full border-2 border-amber-400 animate-ping" />
+            )}
           </div>
 
           <div className="space-y-3 bg-slate-900 px-4 py-3 border-t border-slate-800">
@@ -484,6 +639,33 @@ export const ScanView: React.FC<ScanViewProps> = ({t, onPdfCreated}) => {
               </div>
 
               <div className="mt-4 space-y-3 border-t border-slate-200 dark:border-slate-800 pt-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
+                    {t.scanQualityLabel}
+                  </span>
+                  <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 p-0.5 bg-slate-50 dark:bg-slate-950">
+                    {(
+                      [
+                        {id: 'hd', label: t.scanQualityHd},
+                        {id: 'standard', label: t.scanQualityStandard},
+                      ] as const
+                    ).map((q) => (
+                      <button
+                        key={q.id}
+                        type="button"
+                        onClick={() => void handleQualityChange(q.id)}
+                        className={`min-h-[30px] rounded-md px-2.5 text-xs font-medium transition-colors ${
+                          scanQuality === q.id
+                            ? 'accent-bg text-white'
+                            : 'text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
+                        {q.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
                     {t.paperSizeLabel}

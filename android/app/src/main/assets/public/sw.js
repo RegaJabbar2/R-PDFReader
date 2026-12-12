@@ -87,7 +87,7 @@ define(['./workbox-7e5eb42b'], (function (workbox) { 'use strict';
     "revision": "a185ebb970482e0fdfde2a5ca6b2605b"
   }, {
     "url": "index.html",
-    "revision": "b865d6ba9e5f8b830122d3aa2dd9a8cf"
+    "revision": "6655a3b4a00605d8f30e19041a0822d3"
   }, {
     "url": "icon.svg",
     "revision": "f7be00eff26ac7661829ca19029bc72e"
@@ -101,10 +101,10 @@ define(['./workbox-7e5eb42b'], (function (workbox) { 'use strict';
     "url": "assets/pdf.worker.min-CIqJB0yW.mjs",
     "revision": null
   }, {
-    "url": "assets/index-kbIo6Zbr.js",
+    "url": "assets/index-CW_2jWUd.js",
     "revision": null
   }, {
-    "url": "assets/index-DMzp4RjQ.css",
+    "url": "assets/index-C-il-Qsg.css",
     "revision": null
   }, {
     "url": "assets/aistudio/Gemini_Generated_Image_26m46o26m46o26m4_0bee538e.jpeg",

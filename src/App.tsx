@@ -300,7 +300,7 @@ export default function App() {
     document.body.appendChild(a);
     a.click();
     a.remove();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
   };
 
   const handleGeneratedPdfCreated = async (
@@ -329,23 +329,27 @@ export default function App() {
     setActivePdf(item);
   };
 
-  const handleSaveDocumentFromEditor = async (updated: StoredPdfFile) => {
-    if (deletedIdsRef.current.has(updated.id)) return;
-    await saveStoredPdf(updated, {isNew: false});
+  const handleSaveDocumentFromEditor = async (updated: StoredPdfFile): Promise<boolean> => {
+    if (deletedIdsRef.current.has(updated.id)) return false;
+    const ok = await saveStoredPdf(updated, {isNew: false});
+    if (!ok) return false;
     setFiles((prev) =>
       [updated, ...prev.filter((f) => f.id !== updated.id)].sort(
         (a, b) => b.lastOpenedAt - a.lastOpenedAt,
       ),
     );
     setActivePdf(updated);
+    return true;
   };
 
-  const handleSaveAsDocumentFromEditor = async (newCopy: StoredPdfFile) => {
-    await saveStoredPdf(newCopy, {isNew: true});
+  const handleSaveAsDocumentFromEditor = async (newCopy: StoredPdfFile): Promise<boolean> => {
+    const ok = await saveStoredPdf(newCopy, {isNew: true});
+    if (!ok) return false;
     setFiles((prev) =>
       [newCopy, ...prev].sort((a, b) => b.lastOpenedAt - a.lastOpenedAt),
     );
     setActivePdf(newCopy);
+    return true;
   };
 
   const handleSaveSignatureForReuse = async (label: string, dataUrl: string) => {

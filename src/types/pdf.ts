@@ -44,9 +44,25 @@ export interface ExtractedTextItem {
   fontSizePt: number;
   isBold: boolean;
   isItalic: boolean;
+  fontFamily?: TextFontFamily;
+  fontName?: string;
+  textColor?: string;
 }
 
-export type TextFontFamily = 'sans' | 'serif' | 'mono';
+export type TextFontFamily =
+  | 'original'
+  | 'sans'
+  | 'serif'
+  | 'mono'
+  | 'calibri'
+  | 'georgia'
+  | 'garamond'
+  | 'palatino'
+  | 'trebuchet'
+  | 'verdana'
+  | 'tahoma'
+  | 'arabic';
+
 export type TextAlign = 'left' | 'center' | 'right';
 
 export interface TextEditOverlay {
@@ -66,6 +82,9 @@ export interface TextEditOverlay {
   coverHeightRatio?: number;
   fontSizePt: number;
   fontFamily?: TextFontFamily;
+  fallbackFontFamily?: TextFontFamily;
+  sourceFontName?: string;
+  customFontName?: string;
   align?: TextAlign;
   color: string;
   backgroundColor?: string;
@@ -160,6 +179,7 @@ export type ViewLayoutMode = 'scroll' | 'single';
 
 export type ScanFilter = 'original' | 'document_bw' | 'magic_color' | 'grayscale';
 export type ScanPaperSize = 'auto' | 'a4' | 'letter';
+export type ScanQuality = 'hd' | 'standard';
 
 export interface ScannedPage {
   id: string;
@@ -170,4 +190,5 @@ export interface ScannedPage {
   brightness?: number;
   contrast?: number;
   trimPercent?: number;
+  quality?: ScanQuality;
 }

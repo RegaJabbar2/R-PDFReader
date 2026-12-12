@@ -110,8 +110,8 @@ interface PdfEditorWorkspaceProps {
   requirePinToSign: boolean;
   signingPinHash: string | null;
   onBack: () => void;
-  onSaveDocument: (updated: StoredPdfFile) => Promise<void>;
-  onSaveAsDocument: (newCopy: StoredPdfFile) => Promise<void>;
+  onSaveDocument: (updated: StoredPdfFile) => Promise<boolean | void>;
+  onSaveAsDocument: (newCopy: StoredPdfFile) => Promise<boolean | void>;
   onSaveSignatureForReuse: (label: string, dataUrl: string) => Promise<void>;
   onDeleteSignature: (id: string) => void;
 }
@@ -159,6 +159,9 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
   const [historyIndex, setHistoryIndex] = useState(0);
 
   const currentSnapshot = history[historyIndex];
+  const snapshotRef = useRef<EditorStateSnapshot>(currentSnapshot);
+  snapshotRef.current = currentSnapshot;
+  const [detectedPdfFonts, setDetectedPdfFonts] = useState<string[]>([]);
 
   const [editingTextDraft, setEditingTextDraft] = useState<TextEditOverlay | null>(null);
   const [selectedTextId, setSelectedTextId] = useState<string | null>(null);
@@ -258,6 +261,7 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
     void loadPdfForViewing(workingBytes).then((res) => {
       if (!active) return;
       setParsed(res);
+      setDetectedPdfFonts(res.detectedFonts);
       setHistory((prev) => {
         const first = prev[0];
         if (first && first.pageOps.pageOrder.length !== res.pageCount && prev.length === 1) {
@@ -292,6 +296,7 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
     setHistory((prev) => {
       const base = cloneSnapshot(prev[historyIndex]);
       const next = updater(base);
+      snapshotRef.current = next;
       const sliced = prev.slice(0, historyIndex + 1);
       return [...sliced, next];
     });
@@ -389,26 +394,38 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
     document.body.appendChild(a);
     a.click();
     a.remove();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+  };
+
+  const flushPendingInlineEdit = async () => {
+    if (inlineEditingTextId) {
+      const activeEl = document.activeElement as HTMLElement | null;
+      if (activeEl && typeof activeEl.blur === 'function') {
+        activeEl.blur();
+      }
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 30));
+    }
   };
 
   const handleSaveToLibrary = async () => {
     if (isSaving) return;
     setIsSaving(true);
     try {
+      await flushPendingInlineEdit();
+      const snap = snapshotRef.current;
       const {bytes, sha256, pageCount} = await savePdfWithEdits({
         originalBytes: workingBytes,
-        textEdits: currentSnapshot.textEdits,
-        annotations: currentSnapshot.annotations,
-        signatures: currentSnapshot.signatures,
-        pageOps: currentSnapshot.pageOps,
-        watermark: currentSnapshot.watermark,
+        textEdits: snap.textEdits,
+        annotations: snap.annotations,
+        signatures: snap.signatures,
+        pageOps: snap.pageOps,
+        watermark: snap.watermark,
         metadata,
         title: file.name,
       });
 
       const nextBuffer = bytes.slice().buffer;
-      const nextSigned = isSignedDoc || currentSnapshot.signatures.length > 0;
+      const nextSigned = isSignedDoc || snap.signatures.length > 0;
       const updatedFile: StoredPdfFile = {
         ...file,
         data: nextBuffer,
@@ -420,7 +437,10 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
         sha256,
       };
 
-      await onSaveDocument(updatedFile);
+      const savedOk = await onSaveDocument(updatedFile);
+      if (savedOk === false) {
+        throw new Error('Failed to save PDF');
+      }
       setWorkingBytes(nextBuffer);
       setCurrentSha256(sha256);
       setIsSignedDoc(nextSigned);
@@ -436,6 +456,8 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
       ]);
       setHistoryIndex(0);
       showToast(t.savedNotice);
+    } catch {
+      showToast(t.saveFailedNotice);
     } finally {
       setIsSaving(false);
     }
@@ -447,25 +469,23 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
     downloadFile: boolean;
     includePageNumbers: boolean;
   }) => {
+    await flushPendingInlineEdit();
+    const snap = snapshotRef.current;
     const {bytes, sha256, pageCount} = await savePdfWithEdits({
       originalBytes: workingBytes,
-      textEdits: currentSnapshot.textEdits,
-      annotations: currentSnapshot.annotations,
-      signatures: currentSnapshot.signatures,
-      pageOps: currentSnapshot.pageOps,
-      watermark: currentSnapshot.watermark,
+      textEdits: snap.textEdits,
+      annotations: snap.annotations,
+      signatures: snap.signatures,
+      pageOps: snap.pageOps,
+      watermark: snap.watermark,
       metadata,
       title: options.newName,
       addPageNumbers: options.includePageNumbers,
     });
 
-    if (options.downloadFile) {
-      triggerDownload(bytes, options.newName);
-    }
-
     if (options.saveToLibrary) {
       const now = Date.now();
-      const nextSigned = isSignedDoc || currentSnapshot.signatures.length > 0;
+      const nextSigned = isSignedDoc || snap.signatures.length > 0;
       const newCopy: StoredPdfFile = {
         id: `pdf-copy-${now}-${Math.random().toString(36).slice(2, 6)}`,
         name: options.newName,
@@ -477,23 +497,41 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
         isSigned: nextSigned,
         sha256,
       };
-      await onSaveAsDocument(newCopy);
+      const savedOk = await onSaveAsDocument(newCopy);
+      if (savedOk === false) {
+        throw new Error('Failed to save PDF copy');
+      }
     }
+
+    if (options.downloadFile) {
+      triggerDownload(bytes, options.newName);
+    }
+
     setShowSaveAsModal(false);
     showToast(t.savedAsNotice);
   };
 
   const buildExportBytes = async (): Promise<Uint8Array> => {
-    if (!hasUnsavedEdits) {
+    await flushPendingInlineEdit();
+    const snap = snapshotRef.current;
+    const snapDirty =
+      snap.textEdits.length > 0 ||
+      snap.annotations.length > 0 ||
+      snap.signatures.length > 0 ||
+      Boolean(snap.watermark?.text?.trim()) ||
+      metadataDirty ||
+      Object.keys(snap.pageOps.rotations).length > 0 ||
+      snap.pageOps.pageOrder.some((v, idx) => v !== idx);
+    if (!snapDirty) {
       return new Uint8Array(workingBytes.slice(0));
     }
     const {bytes} = await savePdfWithEdits({
       originalBytes: workingBytes,
-      textEdits: currentSnapshot.textEdits,
-      annotations: currentSnapshot.annotations,
-      signatures: currentSnapshot.signatures,
-      pageOps: currentSnapshot.pageOps,
-      watermark: currentSnapshot.watermark,
+      textEdits: snap.textEdits,
+      annotations: snap.annotations,
+      signatures: snap.signatures,
+      pageOps: snap.pageOps,
+      watermark: snap.watermark,
       metadata,
       title: file.name,
     });
@@ -501,29 +539,38 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
   };
 
   const handleExportDownload = async () => {
-    const bytes = await buildExportBytes();
-    triggerDownload(bytes, file.name);
+    try {
+      const bytes = await buildExportBytes();
+      triggerDownload(bytes, file.name);
+    } catch {
+      showToast(t.saveFailedNotice);
+    }
   };
 
   const handleExportCurrentPagePng = async () => {
-    const bytes = await buildExportBytes();
-    const page1Based = Math.max(
-      1,
-      Math.min(currentSnapshot.pageOps.pageOrder.length, currentPagePos + 1),
-    );
-    const blob = await renderPdfBytesPageToPngBlob(bytes, page1Based);
-    if (!blob) return;
-    const baseName = file.name.replace(/\.pdf$/i, '');
-    const pngName = `${baseName}_page_${page1Based}.png`;
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = pngName;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
-    showToast(t.pngExportedNotice);
+    try {
+      const bytes = await buildExportBytes();
+      const snap = snapshotRef.current;
+      const page1Based = Math.max(
+        1,
+        Math.min(snap.pageOps.pageOrder.length, currentPagePos + 1),
+      );
+      const blob = await renderPdfBytesPageToPngBlob(bytes, page1Based);
+      if (!blob) return;
+      const baseName = file.name.replace(/\.pdf$/i, '');
+      const pngName = `${baseName}_page_${page1Based}.png`;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = pngName;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+      showToast(t.pngExportedNotice);
+    } catch {
+      showToast(t.saveFailedNotice);
+    }
   };
 
   const handleSharePdf = async () => {
@@ -1284,19 +1331,60 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
               <div className="flex flex-wrap items-center gap-1.5 w-full justify-between">
                 <div className="flex flex-wrap items-center gap-1">
                   <select
-                    value={selectedOverlay.fontFamily ?? 'sans'}
-                    onChange={(e) =>
-                      updateSelectedOverlay((curr) => ({
-                        ...curr,
-                        fontFamily: e.target.value as TextFontFamily,
-                      }))
+                    value={
+                      selectedOverlay.customFontName &&
+                      selectedOverlay.fontFamily === 'original' &&
+                      detectedPdfFonts.includes(selectedOverlay.customFontName)
+                        ? `pdf:${selectedOverlay.customFontName}`
+                        : selectedOverlay.fontFamily ?? 'sans'
                     }
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val.startsWith('pdf:')) {
+                        updateSelectedOverlay((curr) => ({
+                          ...curr,
+                          fontFamily: 'original',
+                          customFontName: val.slice(4),
+                        }));
+                      } else {
+                        updateSelectedOverlay((curr) => ({
+                          ...curr,
+                          fontFamily: val as TextFontFamily,
+                          customFontName: undefined,
+                        }));
+                      }
+                    }}
                     aria-label={t.fontFamily}
-                    className="min-h-[34px] rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-2 text-xs font-medium text-slate-800 dark:text-slate-100"
+                    className="min-h-[34px] max-w-[165px] rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-2 text-xs font-medium text-slate-800 dark:text-slate-100"
                   >
+                    {(selectedOverlay.sourceFontName || selectedOverlay.fallbackFontFamily) && (
+                      <option value="original">
+                        {t.fontOriginal}
+                        {selectedOverlay.sourceFontName
+                          ? ` (${selectedOverlay.sourceFontName})`
+                          : ''}
+                      </option>
+                    )}
                     <option value="sans">{t.fontSans}</option>
                     <option value="serif">{t.fontSerif}</option>
                     <option value="mono">{t.fontMono}</option>
+                    <option value="calibri">{t.fontCalibri}</option>
+                    <option value="georgia">{t.fontGeorgia}</option>
+                    <option value="garamond">{t.fontGaramond}</option>
+                    <option value="palatino">{t.fontPalatino}</option>
+                    <option value="trebuchet">{t.fontTrebuchet}</option>
+                    <option value="verdana">{t.fontVerdana}</option>
+                    <option value="tahoma">{t.fontTahoma}</option>
+                    <option value="arabic">{t.fontArabic}</option>
+                    {detectedPdfFonts.length > 0 && (
+                      <optgroup label={t.pdfFontsGroupLabel}>
+                        {detectedPdfFonts.map((fn) => (
+                          <option key={fn} value={`pdf:${fn}`}>
+                            {fn}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
                   </select>
 
                   <div className="inline-flex items-center rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950">
@@ -2315,6 +2403,7 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
         <TextEditModal
           t={t}
           draft={editingTextDraft}
+          detectedFonts={detectedPdfFonts}
           onClose={() => setEditingTextDraft(null)}
           onApply={(updated) => {
             commitSnapshot((prev) => ({

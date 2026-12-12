@@ -115,6 +115,11 @@ export interface TranslationStrings {
   paperAuto: string;
   paperA4: string;
   paperLetter: string;
+  scanQualityLabel: string;
+  scanQualityHd: string;
+  scanQualityStandard: string;
+  flashToggle: string;
+  tapToFocusHint: string;
   moveLeft: string;
   moveRight: string;
   rotatePage: string;
@@ -138,6 +143,7 @@ export interface TranslationStrings {
   exportPng: string;
   sharePdf: string;
   savedNotice: string;
+  saveFailedNotice: string;
   pngExportedNotice: string;
   undo: string;
   redo: string;
@@ -201,9 +207,19 @@ export interface TranslationStrings {
   textContent: string;
   fontSize: string;
   fontFamily: string;
+  fontOriginal: string;
   fontSans: string;
   fontSerif: string;
   fontMono: string;
+  fontCalibri: string;
+  fontGeorgia: string;
+  fontGaramond: string;
+  fontPalatino: string;
+  fontTrebuchet: string;
+  fontVerdana: string;
+  fontTahoma: string;
+  fontArabic: string;
+  pdfFontsGroupLabel: string;
   textColor: string;
   backgroundFill: string;
   bgTransparent: string;
@@ -409,6 +425,11 @@ const en: TranslationStrings = {
   paperAuto: 'Auto',
   paperA4: 'A4',
   paperLetter: 'Letter',
+  scanQualityLabel: 'Quality',
+  scanQualityHd: 'HD 300 DPI',
+  scanQualityStandard: 'Compact',
+  flashToggle: 'Flash',
+  tapToFocusHint: 'Tap to focus',
   moveLeft: 'Move earlier',
   moveRight: 'Move later',
   rotatePage: 'Rotate',
@@ -431,6 +452,7 @@ const en: TranslationStrings = {
   exportPng: 'Page PNG',
   sharePdf: 'Share',
   savedNotice: 'Saved to local library with SHA-256 integrity seal',
+  saveFailedNotice: 'Could not save PDF changes. Please try Save As.',
   pngExportedNotice: 'Exported current page as PNG image',
   undo: 'Undo',
   redo: 'Redo',
@@ -493,9 +515,19 @@ const en: TranslationStrings = {
   textContent: 'Text Content',
   fontSize: 'Size (pt)',
   fontFamily: 'Font',
-  fontSans: 'Sans',
-  fontSerif: 'Serif',
-  fontMono: 'Mono',
+  fontOriginal: 'Match PDF Font',
+  fontSans: 'Sans (Helvetica)',
+  fontSerif: 'Serif (Times)',
+  fontMono: 'Monospace (Courier)',
+  fontCalibri: 'Calibri',
+  fontGeorgia: 'Georgia',
+  fontGaramond: 'Garamond',
+  fontPalatino: 'Palatino',
+  fontTrebuchet: 'Trebuchet MS',
+  fontVerdana: 'Verdana',
+  fontTahoma: 'Tahoma',
+  fontArabic: 'Arabic / Kurdish',
+  pdfFontsGroupLabel: 'Fonts Detected in PDF',
   textColor: 'Color',
   backgroundFill: 'Box Fill',
   bgTransparent: 'None',
@@ -699,6 +731,11 @@ const ku: TranslationStrings = {
   paperAuto: 'خۆکار',
   paperA4: 'A4',
   paperLetter: 'Letter',
+  scanQualityLabel: 'کوالیتی',
+  scanQualityHd: 'HD 300 DPI',
+  scanQualityStandard: 'ئاسایی',
+  flashToggle: 'فلاش',
+  tapToFocusHint: 'پەنجە بنێ بۆ فۆکەس',
   moveLeft: 'بۆ پێشەوە',
   moveRight: 'بۆ دواوە',
   rotatePage: 'سوڕاندن',
@@ -721,6 +758,7 @@ const ku: TranslationStrings = {
   exportPng: 'وێنەی PNG',
   sharePdf: 'هاوبەشکردن',
   savedNotice: 'لە بیرگەی ناوخۆیی پاشەکەوتکرا بە مۆری SHA-256',
+  saveFailedNotice: 'پاشەکەوتکردنی گۆڕانکارییەکان سەرکەوتوو نەبوو.',
   pngExportedNotice: 'لاپەڕەی ئێستا وەک وێنەی PNG داگیرا',
   undo: 'گەڕانەوە',
   redo: 'پێشەوە',
@@ -783,9 +821,19 @@ const ku: TranslationStrings = {
   textContent: 'ناوەڕۆکی دەق',
   fontSize: 'قەبارە',
   fontFamily: 'جۆری فۆنت',
-  fontSans: 'ئاسایی',
-  fontSerif: 'سێریف',
-  fontMono: 'مۆنۆ',
+  fontOriginal: 'فۆنتی ڕەسەنی PDF',
+  fontSans: 'ئاسایی (Helvetica)',
+  fontSerif: 'سێریف (Times)',
+  fontMono: 'مۆنۆ (Courier)',
+  fontCalibri: 'Calibri',
+  fontGeorgia: 'Georgia',
+  fontGaramond: 'Garamond',
+  fontPalatino: 'Palatino',
+  fontTrebuchet: 'Trebuchet MS',
+  fontVerdana: 'Verdana',
+  fontTahoma: 'Tahoma',
+  fontArabic: 'عەرەبی / کوردی',
+  pdfFontsGroupLabel: 'فۆنتەکانی ناو PDF',
   textColor: 'ڕەنگ',
   backgroundFill: 'پاشبنەما',
   bgTransparent: 'بێ ڕەنگ',

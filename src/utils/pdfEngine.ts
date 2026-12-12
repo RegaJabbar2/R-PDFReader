@@ -1,7 +1,7 @@
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerRaw from 'pdfjs-dist/build/pdf.worker.min.mjs?raw';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
-import {degrees, PDFDocument, rgb, StandardFonts} from 'pdf-lib';
+import {degrees, PDFDict, PDFDocument, PDFName, rgb, StandardFonts} from 'pdf-lib';
 import type {
   BlankPageTemplate,
   ExtractedTextItem,
@@ -12,12 +12,13 @@ import type {
   ScanFilter,
   ScannedPage,
   ScanPaperSize,
+  ScanQuality,
   TextAlign,
   TextEditOverlay,
   TextFontFamily,
   WatermarkConfig,
 } from '../types/pdf';
-import {calculatePdfLineBaselineY} from './pdfGeometry';
+import {calculatePdfLineBaselineY, getFontFamilyCssStack} from './pdfGeometry';
 
 if (
   typeof window !== 'undefined' &&
@@ -42,6 +43,67 @@ export interface ParsedPdfResult {
   pdfProxy: pdfjsLib.PDFDocumentProxy;
   pageCount: number;
   pages: ParsedPdfPage[];
+  detectedFonts: string[];
+}
+
+export function cleanPdfFontName(rawName: string): string {
+  if (!rawName) return '';
+  let name = rawName.replace(/^\//, '').trim();
+  // Strip PDF subset tag e.g. "ABCDEF+TimesNewRomanPSMT"
+  name = name.replace(/^[A-Z]{6}\+/, '');
+  // Strip style/encoding suffixes while keeping the recognizable family name
+  name = name
+    .replace(/(?:PS)?(?:Bold|Black|Heavy|Semibold|SemiBold|Demi|Medium|Light|Regular|Italic|Oblique|Slant|Roman|MT|Std|Pro|PS)+$/gi, '')
+    .replace(/[-_,]+$/g, '')
+    .trim();
+  if (/^times\s*new\s*roman|^times$/i.test(name.replace(/\s+/g, ''))) return 'Times New Roman';
+  if (/^courier\s*new|^courier$/i.test(name.replace(/\s+/g, ''))) return 'Courier New';
+  if (/^arial/i.test(name)) return 'Arial';
+  if (/^helvetica/i.test(name)) return 'Helvetica';
+  if (/^palatino/i.test(name)) return 'Palatino';
+  if (/^trebuchet/i.test(name)) return 'Trebuchet MS';
+  // Insert spaces on CamelCase e.g. NotoSansArabic -> Noto Sans Arabic
+  if (!name.includes(' ') && /[a-z][A-Z]/.test(name)) {
+    name = name.replace(/([a-z])([A-Z])/g, '$1 $2');
+  }
+  return name.trim();
+}
+
+export function classifyPdfFontFamily(
+  rawName: string,
+  fallbackCssFamily?: string,
+): TextFontFamily {
+  const lower = (rawName || '').toLowerCase();
+  if (/georgia/.test(lower)) return 'georgia';
+  if (/garamond/.test(lower)) return 'garamond';
+  if (/palatino|book\s*antiqua/.test(lower)) return 'palatino';
+  if (/calibri|carlito/.test(lower)) return 'calibri';
+  if (/trebuchet/.test(lower)) return 'trebuchet';
+  if (/verdana/.test(lower)) return 'verdana';
+  if (/tahoma/.test(lower)) return 'tahoma';
+  if (/arabic|naskh|kufi|amiri|scheherazade/.test(lower)) return 'arabic';
+  if (
+    /courier|consolas|monaco|menlo|inconsolata|fira\s*code|mono/.test(lower) ||
+    fallbackCssFamily === 'monospace'
+  ) {
+    return 'mono';
+  }
+  if (
+    /times|cambria|baskerville|didot|bodoni|century|serif/.test(lower) ||
+    fallbackCssFamily === 'serif'
+  ) {
+    return 'serif';
+  }
+  return 'sans';
+}
+
+function isStandardVectorFontName(rawName?: string): 'sans' | 'serif' | 'mono' | null {
+  if (!rawName) return null;
+  const lower = rawName.toLowerCase();
+  if (/times/.test(lower)) return 'serif';
+  if (/courier/.test(lower)) return 'mono';
+  if (/helvetica|arial/.test(lower)) return 'sans';
+  return null;
 }
 
 export async function computeSha256Hex(bytes: Uint8Array | ArrayBuffer): Promise<string> {
@@ -75,8 +137,49 @@ export async function readPdfMetadata(data: ArrayBuffer): Promise<PdfMetadataInf
   }
 }
 
+function rgbTupleToSafeHex(r: number, g: number, b: number): string | undefined {
+  const clamp255 = (v: number) => Math.max(0, Math.min(255, Math.round(v * 255)));
+  const rr = clamp255(r);
+  const gg = clamp255(g);
+  const bb = clamp255(b);
+  // Skip pure white or near-white so edited text doesn't become invisible
+  if (rr > 238 && gg > 238 && bb > 238) return undefined;
+  return `#${rr.toString(16).padStart(2, '0')}${gg.toString(16).padStart(2, '0')}${bb
+    .toString(16)
+    .padStart(2, '0')}`;
+}
+
 export async function loadPdfForViewing(data: ArrayBuffer): Promise<ParsedPdfResult> {
   const copy = new Uint8Array(data.slice(0));
+
+  // Read embedded /BaseFont descriptors from pdf-lib so we know all exact fonts in the PDF
+  const allDetectedFontsSet = new Set<string>();
+  const perPageBaseFonts: string[][] = [];
+  try {
+    const libDoc = await PDFDocument.load(copy.slice(0), {ignoreEncryption: true});
+    for (const pg of libDoc.getPages()) {
+      const pgFonts: string[] = [];
+      const res = pg.node.Resources();
+      const fontDict = res?.lookupMaybe(PDFName.of('Font'), PDFDict);
+      if (fontDict) {
+        for (const [, val] of fontDict.entries()) {
+          const resolved = libDoc.context.lookupMaybe(val, PDFDict);
+          const baseFont = resolved?.get(PDFName.of('BaseFont'));
+          if (baseFont) {
+            const clean = cleanPdfFontName(baseFont.toString());
+            if (clean) {
+              pgFonts.push(clean);
+              allDetectedFontsSet.add(clean);
+            }
+          }
+        }
+      }
+      perPageBaseFonts.push(pgFonts);
+    }
+  } catch {
+    // Fallback cleanly to PDF.js font styles if pdf-lib fails to inspect font dictionary
+  }
+
   const loadingTask = pdfjsLib.getDocument({data: copy});
   const pdfProxy = await loadingTask.promise;
   const pageCount = pdfProxy.numPages;
@@ -85,7 +188,116 @@ export async function loadPdfForViewing(data: ArrayBuffer): Promise<ParsedPdfRes
   for (let p = 1; p <= pageCount; p++) {
     const page = await pdfProxy.getPage(p);
     const viewport = page.getViewport({scale: 1});
+    const opList = await page.getOperatorList().catch(() => null);
     const textContent = await page.getTextContent();
+
+    // Map each fontId to its last fill color from the page operator list
+    const fontColorMap = new Map<string, string>();
+    if (opList) {
+      let curColor = '#111827';
+      for (let i = 0; i < opList.fnArray.length; i++) {
+        const fn = opList.fnArray[i];
+        const args = opList.argsArray[i] as unknown[];
+        if (fn === pdfjsLib.OPS.setFillRGBColor && args && args.length >= 1) {
+          const first = args[0];
+          if (typeof first === 'string' && first.startsWith('#')) {
+            if (first.toLowerCase() !== '#ffffff' && first.toLowerCase() !== '#fefefe') {
+              curColor = first;
+            }
+          } else if (args.length >= 3 && typeof args[0] === 'number') {
+            const hex = rgbTupleToSafeHex(
+              Number(args[0]) > 1 ? Number(args[0]) / 255 : Number(args[0]),
+              Number(args[1]) > 1 ? Number(args[1]) / 255 : Number(args[1]),
+              Number(args[2]) > 1 ? Number(args[2]) / 255 : Number(args[2]),
+            );
+            if (hex) curColor = hex;
+          }
+        } else if (fn === pdfjsLib.OPS.setFillGray && args && typeof args[0] === 'number') {
+          const g = Number(args[0]);
+          const hex = rgbTupleToSafeHex(g, g, g);
+          if (hex) curColor = hex;
+        } else if (fn === pdfjsLib.OPS.setFont && args && typeof args[0] === 'string') {
+          if (!fontColorMap.has(args[0])) {
+            fontColorMap.set(args[0], curColor);
+          }
+        }
+      }
+    }
+
+    const pgBaseFonts = perPageBaseFonts[p - 1] ?? [];
+    const fontMetaById = new Map<
+      string,
+      {
+        fontName: string;
+        fontFamily: TextFontFamily;
+        isBold: boolean;
+        isItalic: boolean;
+        textColor: string;
+      }
+    >();
+
+    const stylesObj = (textContent.styles ?? {}) as Record<
+      string,
+      {fontFamily?: string}
+    >;
+    const allFontIds = new Set<string>(Object.keys(stylesObj));
+    for (const item of textContent.items) {
+      if ('fontName' in item && typeof item.fontName === 'string') {
+        allFontIds.add(item.fontName);
+      }
+    }
+
+    for (const fontId of allFontIds) {
+      const styleInfo = stylesObj[fontId];
+      const commonFont = page.commonObjs.has(fontId)
+        ? (page.commonObjs.get(fontId) as {
+            name?: string;
+            loadedName?: string;
+            bold?: boolean;
+            black?: boolean;
+            italic?: boolean;
+          } | null)
+        : null;
+
+      const rawCandidate =
+        commonFont?.name ||
+        commonFont?.loadedName ||
+        '';
+      let cleanName = cleanPdfFontName(rawCandidate);
+      const cssFallback = styleInfo?.fontFamily;
+
+      // If PDF.js only yielded generic loadedName or empty, match against pdf-lib /BaseFont list
+      if ((!cleanName || /^g_d\d+_f\d+/i.test(cleanName)) && pgBaseFonts.length > 0) {
+        const matchedBase = pgBaseFonts.find(
+          (bf) => classifyPdfFontFamily(bf) === classifyPdfFontFamily('', cssFallback),
+        );
+        cleanName = matchedBase ?? pgBaseFonts[0] ?? '';
+      }
+
+      if (cleanName && !/^g_d\d+_f\d+/i.test(cleanName)) {
+        allDetectedFontsSet.add(cleanName);
+      }
+
+      const combinedCheck = `${rawCandidate} ${cleanName} ${fontId}`;
+      const isBold = Boolean(
+        commonFont?.bold ||
+          commonFont?.black ||
+          /bold|black|heavy|semibold|demi|700|800/i.test(combinedCheck),
+      );
+      const isItalic = Boolean(
+        commonFont?.italic || /italic|oblique|slant/i.test(combinedCheck),
+      );
+      const fontFamily = classifyPdfFontFamily(cleanName || rawCandidate, cssFallback);
+      const textColor = fontColorMap.get(fontId) ?? '#111827';
+
+      fontMetaById.set(fontId, {
+        fontName: cleanName,
+        fontFamily,
+        isBold,
+        isItalic,
+        textColor,
+      });
+    }
 
     interface RawSpan {
       str: string;
@@ -96,6 +308,9 @@ export async function loadPdfForViewing(data: ArrayBuffer): Promise<ParsedPdfRes
       fontSizePt: number;
       isBold: boolean;
       isItalic: boolean;
+      fontFamily: TextFontFamily;
+      fontName: string;
+      textColor: string;
     }
 
     const rawSpans: RawSpan[] = [];
@@ -106,10 +321,9 @@ export async function loadPdfForViewing(data: ArrayBuffer): Promise<ParsedPdfRes
       const x = m[4];
       const baselineY = m[5];
       const topY = baselineY - fontHeight * 0.85;
-      const fontName =
-        'fontName' in item && typeof item.fontName === 'string'
-          ? item.fontName.toLowerCase()
-          : '';
+      const fontId = 'fontName' in item && typeof item.fontName === 'string' ? item.fontName : '';
+      const meta = fontMetaById.get(fontId);
+
       rawSpans.push({
         str: item.str,
         x,
@@ -117,8 +331,11 @@ export async function loadPdfForViewing(data: ArrayBuffer): Promise<ParsedPdfRes
         w: Math.max(8, item.width || item.str.length * fontHeight * 0.5),
         h: Math.max(8, fontHeight * 1.18),
         fontSizePt: Math.max(7, Math.min(72, Math.round(fontHeight * 10) / 10)),
-        isBold: fontName.includes('bold') || fontName.includes('black'),
-        isItalic: fontName.includes('italic') || fontName.includes('oblique'),
+        isBold: meta?.isBold ?? /bold|black/i.test(fontId),
+        isItalic: meta?.isItalic ?? /italic|oblique/i.test(fontId),
+        fontFamily: meta?.fontFamily ?? 'sans',
+        fontName: meta?.fontName ?? '',
+        textColor: meta?.textColor ?? '#111827',
       });
     }
 
@@ -130,7 +347,10 @@ export async function loadPdfForViewing(data: ArrayBuffer): Promise<ParsedPdfRes
         prev &&
         Math.abs(prev.y - span.y) <= Math.max(4, prev.h * 0.4) &&
         span.x - (prev.x + prev.w) < prev.fontSizePt * 1.2 &&
-        span.x >= prev.x - 4
+        span.x >= prev.x - 4 &&
+        prev.fontFamily === span.fontFamily &&
+        prev.isBold === span.isBold &&
+        prev.isItalic === span.isItalic
       ) {
         const gap = span.x - (prev.x + prev.w);
         const spacer = gap > prev.fontSizePt * 0.18 ? ' ' : '';
@@ -153,6 +373,9 @@ export async function loadPdfForViewing(data: ArrayBuffer): Promise<ParsedPdfRes
       fontSizePt: span.fontSizePt,
       isBold: span.isBold,
       isItalic: span.isItalic,
+      fontFamily: span.fontFamily,
+      fontName: span.fontName || undefined,
+      textColor: span.textColor,
     }));
 
     pages.push({
@@ -163,7 +386,12 @@ export async function loadPdfForViewing(data: ArrayBuffer): Promise<ParsedPdfRes
     });
   }
 
-  return {pdfProxy, pageCount, pages};
+  return {
+    pdfProxy,
+    pageCount,
+    pages,
+    detectedFonts: Array.from(allDetectedFontsSet).sort(),
+  };
 }
 
 export async function renderPdfPage(
@@ -253,6 +481,8 @@ function renderUnicodeTextToPngBytes(params: {
   italic: boolean;
   underline?: boolean;
   fontFamily?: TextFontFamily;
+  fallbackFontFamily?: TextFontFamily;
+  customFontName?: string;
   align?: TextAlign;
   minWidthPt?: number;
   opacity?: number;
@@ -265,22 +495,19 @@ function renderUnicodeTextToPngBytes(params: {
     italic,
     underline = false,
     fontFamily = 'sans',
+    fallbackFontFamily,
+    customFontName,
     align = 'left',
     minWidthPt = 40,
     opacity = 1,
   } = params;
-  const scale = 3;
+  const scale = 4;
   const canvas = document.createElement('canvas');
   const ctx = canvas.getContext('2d');
   if (!ctx) {
     return {bytes: new Uint8Array(), widthPt: 60, heightPt: fontSizePt * 1.2};
   }
-  const familyCss =
-    fontFamily === 'serif'
-      ? 'Georgia, "Times New Roman", "Noto Sans Arabic", serif'
-      : fontFamily === 'mono'
-      ? '"Courier New", Courier, monospace'
-      : '"Plus Jakarta Sans", "Noto Sans Arabic", system-ui, sans-serif';
+  const familyCss = getFontFamilyCssStack(fontFamily, customFontName, fallbackFontFamily);
   const fontStyle = `${italic ? 'italic ' : ''}${bold ? '700 ' : '400 '}${
     fontSizePt * scale
   }px ${familyCss}`;
@@ -437,7 +664,9 @@ export async function savePdfWithEdits(params: {
   addPageNumbers?: boolean;
   title?: string;
 }): Promise<{bytes: Uint8Array; sha256: string; pageCount: number}> {
-  const srcDoc = await PDFDocument.load(params.originalBytes.slice(0));
+  const srcDoc = await PDFDocument.load(params.originalBytes.slice(0), {
+    ignoreEncryption: true,
+  });
   const outDoc = await PDFDocument.create();
 
   const fontRegular = await outDoc.embedFont(StandardFonts.Helvetica);
@@ -456,7 +685,7 @@ export async function savePdfWithEdits(params: {
   const monoBoldItalic = await outDoc.embedFont(StandardFonts.CourierBoldOblique);
 
   const pickStandardFont = (family: TextFontFamily | undefined, bold: boolean, italic: boolean) => {
-    if (family === 'serif') {
+    if (family === 'serif' || family === 'georgia' || family === 'garamond' || family === 'palatino') {
       if (bold && italic) return serifBoldItalic;
       if (bold) return serifBold;
       if (italic) return serifItalic;
@@ -475,18 +704,22 @@ export async function savePdfWithEdits(params: {
   };
 
   // Build ordered pages (applying reorder, blank/lined/grid insertion, deletion, and rotation)
-  const indexToOutputPagePos = new Map<number, number>();
+  const origIdxToOutPages = new Map<number, ReturnType<PDFDocument['addPage']>[]>();
+  const outPosToPage = new Map<number, ReturnType<PDFDocument['addPage']>>();
   for (let outPos = 0; outPos < params.pageOps.pageOrder.length; outPos++) {
     const origIdx = params.pageOps.pageOrder[outPos];
     let page;
     if (origIdx === -1) {
       page = outDoc.addPage([595.28, 841.89]);
       drawBlankPageTemplateOnPdfPage(page, params.pageOps.pageTemplates?.[outPos]);
-      indexToOutputPagePos.set(outPos, outPos);
+      outPosToPage.set(outPos, page);
     } else if (origIdx >= 0 && origIdx < srcDoc.getPageCount()) {
       const [copied] = await outDoc.copyPages(srcDoc, [origIdx]);
       page = outDoc.addPage(copied);
-      indexToOutputPagePos.set(origIdx, outPos);
+      const list = origIdxToOutPages.get(origIdx) ?? [];
+      list.push(page);
+      origIdxToOutPages.set(origIdx, list);
+      outPosToPage.set(outPos, page);
     } else {
       continue;
     }
@@ -500,13 +733,14 @@ export async function savePdfWithEdits(params: {
 
   const outPages = outDoc.getPages();
   const resolveOutPage = (sourcePageIndex: number) => {
-    const mappedIdx = indexToOutputPagePos.get(sourcePageIndex);
-    if (mappedIdx !== undefined && outPages[mappedIdx]) return outPages[mappedIdx];
-    if (outPages[sourcePageIndex]) return outPages[sourcePageIndex];
-    return outPages[0];
+    const mapped = origIdxToOutPages.get(sourcePageIndex);
+    if (mapped && mapped[0]) return mapped[0];
+    const byPos = outPosToPage.get(sourcePageIndex);
+    if (byPos) return byPos;
+    return outPages[sourcePageIndex] ?? outPages[0];
   };
 
-  // 1. Apply Text Edits
+  // 1. Apply Text Edits (preserving original PDF fonts and custom rich fonts)
   for (const edit of params.textEdits) {
     const page = resolveOutPage(edit.pageIndex);
     if (!page) continue;
@@ -552,8 +786,26 @@ export async function savePdfWithEdits(params: {
     const {r, g, b} = hexToRgbTuple(edit.color);
     const align = edit.align ?? 'left';
 
-    if (isWinAnsiSafe(edit.text)) {
-      const chosenFont = pickStandardFont(edit.fontFamily, edit.bold, edit.italic);
+    const customName =
+      edit.customFontName?.trim() ||
+      (edit.fontFamily === 'original' ? edit.sourceFontName?.trim() : undefined);
+    const resolvedStandardFamily =
+      edit.fontFamily === 'sans' || edit.fontFamily === 'serif' || edit.fontFamily === 'mono'
+        ? edit.fontFamily
+        : edit.fontFamily === 'original'
+        ? isStandardVectorFontName(customName) ??
+          (!customName ? (edit.fallbackFontFamily ?? 'sans') : null)
+        : null;
+
+    const canDrawDirectVector =
+      isWinAnsiSafe(edit.text) &&
+      !edit.customFontName &&
+      (resolvedStandardFamily === 'sans' ||
+        resolvedStandardFamily === 'serif' ||
+        resolvedStandardFamily === 'mono');
+
+    if (canDrawDirectVector) {
+      const chosenFont = pickStandardFont(resolvedStandardFamily, edit.bold, edit.italic);
       lines.forEach((line, lineIdx) => {
         if (!line) return;
         const lineWidth = chosenFont.widthOfTextAtSize(line, edit.fontSizePt);
@@ -589,6 +841,40 @@ export async function savePdfWithEdits(params: {
         }
       });
     } else {
+      // Render exact chosen/original font appearance at 4x DPI + invisible searchable vector layer
+      if (isWinAnsiSafe(edit.text)) {
+        const searchFont = pickStandardFont(
+          edit.fallbackFontFamily ?? edit.fontFamily,
+          edit.bold,
+          edit.italic,
+        );
+        lines.forEach((line, lineIdx) => {
+          if (!line) return;
+          const lineWidth = searchFont.widthOfTextAtSize(line, edit.fontSizePt);
+          const lineX =
+            align === 'center'
+              ? x + Math.max(0, (boxW - lineWidth) / 2)
+              : align === 'right'
+              ? x + Math.max(0, boxW - lineWidth)
+              : x;
+          const baselineY = calculatePdfLineBaselineY(
+            height,
+            edit.yRatio,
+            edit.fontSizePt,
+            lineIdx,
+            1.2,
+          );
+          page.drawText(line, {
+            x: lineX,
+            y: baselineY,
+            size: edit.fontSizePt,
+            font: searchFont,
+            color: rgb(r, g, b),
+            opacity: 0,
+          });
+        });
+      }
+
       const rendered = renderUnicodeTextToPngBytes({
         text: edit.text,
         fontSizePt: edit.fontSizePt,
@@ -597,6 +883,8 @@ export async function savePdfWithEdits(params: {
         italic: edit.italic,
         underline: edit.underline,
         fontFamily: edit.fontFamily,
+        fallbackFontFamily: edit.fallbackFontFamily,
+        customFontName: customName,
         align,
         minWidthPt: boxW,
         opacity,
@@ -1208,6 +1496,7 @@ export async function processScannedImage(
   brightness = 0,
   contrast = 0,
   trimPercent = 0,
+  quality: ScanQuality = 'hd',
 ): Promise<string> {
   return new Promise((resolve) => {
     const img = new Image();
@@ -1221,7 +1510,7 @@ export async function processScannedImage(
       const swap = rotationDeg % 180 !== 0;
       const w = swap ? srcH : srcW;
       const h = swap ? srcW : srcH;
-      const maxDim = 1600;
+      const maxDim = quality === 'standard' ? 1900 : 2600;
       const ratio = Math.min(1, maxDim / Math.max(w, h));
       const targetW = Math.max(1, Math.round(w * ratio));
       const targetH = Math.max(1, Math.round(h * ratio));
@@ -1235,6 +1524,8 @@ export async function processScannedImage(
         return;
       }
 
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
       ctx.save();
       ctx.translate(targetW / 2, targetH / 2);
       ctx.rotate((rotationDeg * Math.PI) / 180);
@@ -1243,41 +1534,126 @@ export async function processScannedImage(
       ctx.drawImage(img, srcX, srcY, srcW, srcH, -drawW / 2, -drawH / 2, drawW, drawH);
       ctx.restore();
 
-      if (filter !== 'original' || brightness !== 0 || contrast !== 0) {
+      const needsPixelPass = filter !== 'original' || brightness !== 0 || contrast !== 0;
+      if (needsPixelPass) {
         const imgData = ctx.getImageData(0, 0, targetW, targetH);
         const d = imgData.data;
         const cFactor = (259 * (contrast + 255)) / (255 * (259 - contrast));
         const clamp = (n: number) => (n < 0 ? 0 : n > 255 ? 255 : n);
 
-        for (let i = 0; i < d.length; i += 4) {
-          let r = clamp(cFactor * (d[i] + brightness - 128) + 128);
-          let g = clamp(cFactor * (d[i + 1] + brightness - 128) + 128);
-          let b = clamp(cFactor * (d[i + 2] + brightness - 128) + 128);
-
-          const lum = 0.299 * r + 0.587 * g + 0.114 * b;
-          if (filter === 'grayscale') {
-            r = lum;
-            g = lum;
-            b = lum;
-          } else if (filter === 'document_bw') {
-            const v = lum > 152 ? 255 : lum < 92 ? 18 : Math.min(255, (lum - 92) * 4.2);
-            r = v;
-            g = v;
-            b = v;
-          } else if (filter === 'magic_color') {
-            const boost = (c: number) => clamp((c - 128) * 1.32 + 142);
-            r = boost(r);
-            g = boost(g);
-            b = boost(b);
+        // Estimate local page illumination on a fast 48x48 grid to remove uneven phone shadows
+        const needsIlluminationNorm =
+          filter === 'document_bw' || filter === 'magic_color';
+        const gW = 48;
+        const gH = 48;
+        const bgGrid = needsIlluminationNorm ? new Float32Array(gW * gH) : null;
+        if (bgGrid) {
+          for (let gy = 0; gy < gH; gy++) {
+            const sy = Math.min(targetH - 1, Math.floor(((gy + 0.5) * targetH) / gH));
+            for (let gx = 0; gx < gW; gx++) {
+              const sx = Math.min(targetW - 1, Math.floor(((gx + 0.5) * targetW) / gW));
+              // Sample max luminance in a small neighborhood so ink strokes don't darken background estimate
+              let maxLum = 40;
+              for (let dy = -2; dy <= 2; dy++) {
+                const yy = Math.max(0, Math.min(targetH - 1, sy + dy * 4));
+                for (let dx = -2; dx <= 2; dx++) {
+                  const xx = Math.max(0, Math.min(targetW - 1, sx + dx * 4));
+                  const idx = (yy * targetW + xx) * 4;
+                  const l = 0.299 * d[idx] + 0.587 * d[idx + 1] + 0.114 * d[idx + 2];
+                  if (l > maxLum) maxLum = l;
+                }
+              }
+              bgGrid[gy * gW + gx] = maxLum;
+            }
           }
-          d[i] = r;
-          d[i + 1] = g;
-          d[i + 2] = b;
         }
+
+        const lumArr =
+          filter === 'document_bw' || filter === 'magic_color'
+            ? new Float32Array(targetW * targetH)
+            : null;
+
+        for (let y = 0; y < targetH; y++) {
+          const gy = bgGrid ? Math.min(gH - 1.001, (y / targetH) * (gH - 1)) : 0;
+          const gy0 = Math.floor(gy);
+          const wy = gy - gy0;
+
+          for (let x = 0; x < targetW; x++) {
+            const i = (y * targetW + x) * 4;
+            let r = clamp(cFactor * (d[i] + brightness - 128) + 128);
+            let g = clamp(cFactor * (d[i + 1] + brightness - 128) + 128);
+            let b = clamp(cFactor * (d[i + 2] + brightness - 128) + 128);
+
+            if (bgGrid) {
+              const gx = Math.min(gW - 1.001, (x / targetW) * (gW - 1));
+              const gx0 = Math.floor(gx);
+              const wx = gx - gx0;
+              const b00 = bgGrid[gy0 * gW + gx0];
+              const b10 = bgGrid[gy0 * gW + gx0 + 1];
+              const b01 = bgGrid[(gy0 + 1) * gW + gx0];
+              const b11 = bgGrid[(gy0 + 1) * gW + gx0 + 1];
+              const localBg =
+                b00 * (1 - wx) * (1 - wy) +
+                b10 * wx * (1 - wy) +
+                b01 * (1 - wx) * wy +
+                b11 * wx * wy;
+              const gain = Math.min(2.2, 244 / Math.max(70, localBg));
+              r = clamp(r * (filter === 'document_bw' ? gain : 1 + (gain - 1) * 0.72));
+              g = clamp(g * (filter === 'document_bw' ? gain : 1 + (gain - 1) * 0.72));
+              b = clamp(b * (filter === 'document_bw' ? gain : 1 + (gain - 1) * 0.72));
+            }
+
+            const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+            if (lumArr) lumArr[y * targetW + x] = lum;
+
+            if (filter === 'grayscale') {
+              r = lum;
+              g = lum;
+              b = lum;
+            } else if (filter === 'document_bw') {
+              const v = lum > 176 ? 255 : lum < 96 ? 12 : clamp(((lum - 96) / 80) * 255);
+              r = v;
+              g = v;
+              b = v;
+            } else if (filter === 'magic_color') {
+              const boost = (c: number) => clamp((c - 128) * 1.24 + 136);
+              r = boost(r);
+              g = boost(g);
+              b = boost(b);
+            }
+            d[i] = r;
+            d[i + 1] = g;
+            d[i + 2] = b;
+          }
+        }
+
+        // Subtle edge sharpening for crisp scanned text
+        if (lumArr && quality === 'hd' && targetW >= 16 && targetH >= 16) {
+          const sharpAmount = filter === 'document_bw' ? 0.32 : 0.26;
+          for (let y = 1; y < targetH - 1; y++) {
+            const row = y * targetW;
+            for (let x = 1; x < targetW - 1; x++) {
+              const p = row + x;
+              const avgNeighbor =
+                (lumArr[p - 1] +
+                  lumArr[p + 1] +
+                  lumArr[p - targetW] +
+                  lumArr[p + targetW]) *
+                0.25;
+              const detail = (lumArr[p] - avgNeighbor) * sharpAmount;
+              const idx = p * 4;
+              d[idx] = clamp(d[idx] + detail);
+              d[idx + 1] = clamp(d[idx + 1] + detail);
+              d[idx + 2] = clamp(d[idx + 2] + detail);
+            }
+          }
+        }
+
         ctx.putImageData(imgData, 0, 0);
       }
 
-      resolve(canvas.toDataURL('image/jpeg', 0.9));
+      const jpegQuality = quality === 'standard' ? 0.88 : 0.95;
+      resolve(canvas.toDataURL('image/jpeg', jpegQuality));
     };
     img.onerror = () => resolve(sourceDataUrl);
     img.src = sourceDataUrl;
@@ -1286,8 +1662,8 @@ export async function processScannedImage(
 
 export async function createSampleScanDataUrl(): Promise<string> {
   const canvas = document.createElement('canvas');
-  canvas.width = 900;
-  canvas.height = 1200;
+  canvas.width = 1240;
+  canvas.height = 1754;
   const ctx = canvas.getContext('2d');
   if (!ctx) return '';
 
@@ -1295,33 +1671,33 @@ export async function createSampleScanDataUrl(): Promise<string> {
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.strokeStyle = '#cbd5e1';
   ctx.lineWidth = 4;
-  ctx.strokeRect(48, 48, 804, 1104);
+  ctx.strokeRect(56, 56, 1128, 1642);
 
   ctx.fillStyle = '#0f172a';
-  ctx.font = 'bold 34px system-ui, sans-serif';
-  ctx.fillText('SCANNED RECEIPT & FORM', 96, 140);
+  ctx.font = 'bold 44px system-ui, sans-serif';
+  ctx.fillText('SCANNED RECEIPT & FORM', 112, 175);
 
   ctx.fillStyle = '#475569';
-  ctx.font = '22px system-ui, sans-serif';
-  ctx.fillText('Captured via RPDF-Editor v0.2.0 Offline Scanner', 96, 190);
-  ctx.fillText('Date: 2026-12-12   Ref: #SCN-4092', 96, 232);
+  ctx.font = '28px system-ui, sans-serif';
+  ctx.fillText('Captured via RPDF-Editor v0.2.0 Offline Scanner', 112, 236);
+  ctx.fillText('Date: 2026-12-12   Ref: #SCN-4092', 112, 286);
 
   ctx.fillStyle = '#e2e8f0';
-  ctx.fillRect(96, 280, 708, 2);
+  ctx.fillRect(112, 344, 1016, 3);
 
   const lines = [
-    'Item 01 — Document Digitization ............... $120.00',
-    'Item 02 — Archival Indexing ................... $85.00',
-    'Item 03 — Verification Stamp .................. $45.00',
-    'Total Due ..................................... $250.00',
+    'Item 01 — Document Digitization ................. $120.00',
+    'Item 02 — Archival Indexing ..................... $85.00',
+    'Item 03 — Verification Stamp .................... $45.00',
+    'Total Due ....................................... $250.00',
   ];
   ctx.fillStyle = '#1e293b';
-  ctx.font = '24px system-ui, sans-serif';
+  ctx.font = '30px system-ui, sans-serif';
   lines.forEach((line, i) => {
-    ctx.fillText(line, 96, 360 + i * 58);
+    ctx.fillText(line, 112, 430 + i * 74);
   });
 
-  return canvas.toDataURL('image/jpeg', 0.92);
+  return canvas.toDataURL('image/jpeg', 0.95);
 }
 
 export async function scannedPagesToPdf(
@@ -1347,7 +1723,14 @@ export async function scannedPagesToPdf(
     }
 
     const page = doc.addPage([pageW, pageH]);
-    const margin = 20;
+    page.drawRectangle({
+      x: 0,
+      y: 0,
+      width: pageW,
+      height: pageH,
+      color: rgb(1, 1, 1),
+    });
+    const margin = 8;
     const maxW = pageW - margin * 2;
     const maxH = pageH - margin * 2;
     const scale = Math.min(maxW / embedded.width, maxH / embedded.height);
@@ -1362,6 +1745,7 @@ export async function scannedPagesToPdf(
     });
   }
   doc.setTitle(title);
+  doc.setCreator('RPDF-Editor HD Scanner');
   doc.setProducer('RPDF-Editor v0.2.0 Offline Scanner');
   const bytes = await doc.save();
   const sha256 = await computeSha256Hex(bytes);

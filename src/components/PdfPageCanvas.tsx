@@ -21,12 +21,12 @@ import type {
   PdfAnnotation,
   PlacedSignature,
   TextEditOverlay,
-  TextFontFamily,
   WatermarkConfig,
 } from '../types/pdf';
 import {
   calculateCssFontSizePx,
   clampMovedTextBox,
+  getFontFamilyCssStack,
   normalizeRect,
 } from '../utils/pdfGeometry';
 import {renderPdfPage} from '../utils/pdfEngine';
@@ -116,16 +116,6 @@ interface PdfPageCanvasProps {
   onDeleteSignature: (id: string) => void;
   onRequestNoteText: (pageIndex: number, xRatio: number, yRatio: number) => void;
   onDeleteThisPage: () => void;
-}
-
-function getFontFamilyCss(family?: TextFontFamily): string {
-  if (family === 'serif') {
-    return 'Georgia, "Times New Roman", "Noto Sans Arabic", serif';
-  }
-  if (family === 'mono') {
-    return '"Courier New", Courier, monospace';
-  }
-  return '"Plus Jakarta Sans", "Noto Sans Arabic", Helvetica, Arial, sans-serif';
 }
 
 export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
@@ -830,7 +820,12 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
                   minWidth: `${displayW * 100}%`,
                   fontSize: `${fontSizePx}px`,
                   lineHeight: 1.2,
-                  fontFamily: getFontFamilyCss(edit.fontFamily),
+                  fontFamily: getFontFamilyCssStack(
+                    edit.fontFamily,
+                    edit.customFontName ||
+                      (edit.fontFamily === 'original' ? edit.sourceFontName : undefined),
+                    edit.fallbackFontFamily,
+                  ),
                   textAlign: edit.align ?? 'left',
                   textDecoration: edit.underline ? 'underline' : 'none',
                   color: edit.color,
@@ -875,8 +870,11 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
                       pageWidthPt,
                     )}px`,
                     lineHeight: 1.2,
-                    fontFamily: getFontFamilyCss('sans'),
-                    color: '#111827',
+                    fontFamily: getFontFamilyCssStack(
+                      textDrag.target.fontFamily,
+                      textDrag.target.fontName,
+                    ),
+                    color: textDrag.target.textColor ?? '#111827',
                     fontWeight: textDrag.target.isBold ? 700 : 400,
                     fontStyle: textDrag.target.isItalic ? 'italic' : 'normal',
                   }}
@@ -1173,6 +1171,16 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
                           rows={Math.max(1, inlineDraft.split('\n').length)}
                           value={inlineDraft}
                           onChange={(e) => setInlineDraft(e.target.value)}
+                          onBlur={(e) => {
+                            const nextTarget = e.relatedTarget as HTMLElement | null;
+                            if (
+                              nextTarget?.dataset?.inlineAction === 'cancel' ||
+                              nextTarget?.dataset?.inlineAction === 'done'
+                            ) {
+                              return;
+                            }
+                            onCommitInlineText(item.id, inlineDraft);
+                          }}
                           onKeyDown={(e) => {
                             if (e.key === 'Escape') {
                               e.preventDefault();
@@ -1186,15 +1194,17 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
                           style={{
                             fontSize: `${fontSizePx}px`,
                             lineHeight: 1.2,
-                            fontFamily: getFontFamilyCss('sans'),
+                            fontFamily: getFontFamilyCssStack(item.fontFamily, item.fontName),
+                            color: item.textColor ?? '#111827',
                             fontWeight: item.isBold ? 700 : 400,
                             fontStyle: item.isItalic ? 'italic' : 'normal',
                           }}
-                          className="w-full min-w-[140px] resize-none bg-transparent p-0 text-slate-900 focus:outline-none"
+                          className="w-full min-w-[140px] resize-none bg-transparent p-0 focus:outline-none"
                         />
                         <div className="absolute -bottom-8 end-0 z-30 flex items-center gap-1 rounded-lg bg-slate-900 px-1.5 py-1 shadow-md">
                           <button
                             type="button"
+                            data-inline-action="done"
                             onClick={() => onCommitInlineText(item.id, inlineDraft)}
                             aria-label="Done editing text"
                             className="inline-flex h-6 items-center gap-1 rounded accent-bg px-2 text-[11px] font-semibold text-white"
@@ -1203,6 +1213,7 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
                           </button>
                           <button
                             type="button"
+                            data-inline-action="cancel"
                             onClick={onCancelInlineEdit}
                             aria-label="Cancel inline edit"
                             className="inline-flex h-6 w-6 items-center justify-center rounded text-slate-300 hover:text-white"
@@ -1296,6 +1307,16 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
                           rows={Math.max(1, inlineDraft.split('\n').length)}
                           value={inlineDraft}
                           onChange={(e) => setInlineDraft(e.target.value)}
+                          onBlur={(e) => {
+                            const nextTarget = e.relatedTarget as HTMLElement | null;
+                            if (
+                              nextTarget?.dataset?.inlineAction === 'cancel' ||
+                              nextTarget?.dataset?.inlineAction === 'done'
+                            ) {
+                              return;
+                            }
+                            onCommitInlineText(blockKey, inlineDraft);
+                          }}
                           onKeyDown={(e) => {
                             if (e.key === 'Escape') {
                               e.preventDefault();
@@ -1309,7 +1330,12 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
                           style={{
                             fontSize: `${fontSizePx}px`,
                             lineHeight: 1.2,
-                            fontFamily: getFontFamilyCss(edit.fontFamily),
+                            fontFamily: getFontFamilyCssStack(
+                              edit.fontFamily,
+                              edit.customFontName ||
+                                (edit.fontFamily === 'original' ? edit.sourceFontName : undefined),
+                              edit.fallbackFontFamily,
+                            ),
                             textAlign: edit.align ?? 'left',
                             textDecoration: edit.underline ? 'underline' : 'none',
                             color: edit.color,
@@ -1321,6 +1347,7 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
                         <div className="absolute -bottom-8 end-0 z-30 flex items-center gap-1 rounded-lg bg-slate-900 px-1.5 py-1 shadow-md">
                           <button
                             type="button"
+                            data-inline-action="done"
                             onClick={() => onCommitInlineText(blockKey, inlineDraft)}
                             aria-label="Done editing text"
                             className="inline-flex h-6 items-center gap-1 rounded accent-bg px-2 text-[11px] font-semibold text-white"
@@ -1329,6 +1356,7 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
                           </button>
                           <button
                             type="button"
+                            data-inline-action="cancel"
                             onClick={onCancelInlineEdit}
                             aria-label="Cancel inline edit"
                             className="inline-flex h-6 w-6 items-center justify-center rounded text-slate-300 hover:text-white"

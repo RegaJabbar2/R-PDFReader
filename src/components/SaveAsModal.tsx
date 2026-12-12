@@ -26,11 +26,13 @@ export const SaveAsModal: React.FC<SaveAsModalProps> = ({
   const [downloadFile, setDownloadFile] = useState(true);
   const [includePageNumbers, setIncludePageNumbers] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!nameInput.trim() || (!saveToLibrary && !downloadFile) || isSaving) return;
     setIsSaving(true);
+    setErrorMsg(null);
     try {
       const cleanName = nameInput.trim().replace(/\.pdf$/i, '') + '.pdf';
       await onConfirmSaveAs({
@@ -39,6 +41,8 @@ export const SaveAsModal: React.FC<SaveAsModalProps> = ({
         downloadFile,
         includePageNumbers,
       });
+    } catch {
+      setErrorMsg(t.saveFailedNotice);
     } finally {
       setIsSaving(false);
     }
@@ -116,6 +120,12 @@ export const SaveAsModal: React.FC<SaveAsModalProps> = ({
             <span>{t.includePageNumbers}</span>
           </label>
         </div>
+
+        {errorMsg && (
+          <p role="alert" className="rounded-xl bg-red-50 dark:bg-red-950/40 px-3 py-2 text-xs font-medium text-red-700 dark:text-red-300">
+            {errorMsg}
+          </p>
+        )}
 
         <div className="flex justify-end gap-2 pt-2">
           <button

@@ -18,6 +18,7 @@ import type {TextAlign, TextEditOverlay, TextFontFamily} from '../types/pdf';
 interface TextEditModalProps {
   t: TranslationStrings;
   draft: TextEditOverlay;
+  detectedFonts?: string[];
   onClose: () => void;
   onApply: (updated: TextEditOverlay) => void;
   onDuplicate?: (item: TextEditOverlay) => void;
@@ -27,6 +28,7 @@ interface TextEditModalProps {
 export const TextEditModal: React.FC<TextEditModalProps> = ({
   t,
   draft,
+  detectedFonts = [],
   onClose,
   onApply,
   onDuplicate,
@@ -35,6 +37,7 @@ export const TextEditModal: React.FC<TextEditModalProps> = ({
   const [text, setText] = useState(draft.text);
   const [fontSizePt, setFontSizePt] = useState(draft.fontSizePt);
   const [fontFamily, setFontFamily] = useState<TextFontFamily>(draft.fontFamily ?? 'sans');
+  const [customFontName, setCustomFontName] = useState(draft.customFontName ?? '');
   const [align, setAlign] = useState<TextAlign>(draft.align ?? 'left');
   const [color, setColor] = useState(draft.color);
   const [backgroundColor, setBackgroundColor] = useState(draft.backgroundColor ?? 'transparent');
@@ -58,6 +61,7 @@ export const TextEditModal: React.FC<TextEditModalProps> = ({
     text,
     fontSizePt,
     fontFamily,
+    customFontName: customFontName || undefined,
     align,
     color,
     backgroundColor,
@@ -66,6 +70,11 @@ export const TextEditModal: React.FC<TextEditModalProps> = ({
     italic,
     underline,
   });
+
+  const selectFontValue =
+    customFontName && fontFamily === 'original' && detectedFonts.includes(customFontName)
+      ? `pdf:${customFontName}`
+      : fontFamily;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -112,27 +121,49 @@ export const TextEditModal: React.FC<TextEditModalProps> = ({
 
         {/* Font Family & Alignment */}
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-700 p-1">
-            {(
-              [
-                {id: 'sans', label: t.fontSans},
-                {id: 'serif', label: t.fontSerif},
-                {id: 'mono', label: t.fontMono},
-              ] as const
-            ).map((f) => (
-              <button
-                key={f.id}
-                type="button"
-                onClick={() => setFontFamily(f.id)}
-                className={`min-h-[34px] rounded-lg px-2.5 text-xs font-medium transition-colors ${
-                  fontFamily === f.id
-                    ? 'accent-bg text-white'
-                    : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-                }`}
-              >
-                {f.label}
-              </button>
-            ))}
+          <div className="flex-1 min-w-[170px]">
+            <select
+              value={selectFontValue}
+              onChange={(e) => {
+                const val = e.target.value;
+                if (val.startsWith('pdf:')) {
+                  setFontFamily('original');
+                  setCustomFontName(val.slice(4));
+                } else {
+                  setFontFamily(val as TextFontFamily);
+                  setCustomFontName('');
+                }
+              }}
+              aria-label={t.fontFamily}
+              className="min-h-[38px] w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 text-xs font-medium text-slate-900 dark:text-slate-100"
+            >
+              {(draft.sourceFontName || draft.fallbackFontFamily) && (
+                <option value="original">
+                  {t.fontOriginal}
+                  {draft.sourceFontName ? ` (${draft.sourceFontName})` : ''}
+                </option>
+              )}
+              <option value="sans">{t.fontSans}</option>
+              <option value="serif">{t.fontSerif}</option>
+              <option value="mono">{t.fontMono}</option>
+              <option value="calibri">{t.fontCalibri}</option>
+              <option value="georgia">{t.fontGeorgia}</option>
+              <option value="garamond">{t.fontGaramond}</option>
+              <option value="palatino">{t.fontPalatino}</option>
+              <option value="trebuchet">{t.fontTrebuchet}</option>
+              <option value="verdana">{t.fontVerdana}</option>
+              <option value="tahoma">{t.fontTahoma}</option>
+              <option value="arabic">{t.fontArabic}</option>
+              {detectedFonts.length > 0 && (
+                <optgroup label={t.pdfFontsGroupLabel}>
+                  {detectedFonts.map((fn) => (
+                    <option key={fn} value={`pdf:${fn}`}>
+                      {fn}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+            </select>
           </div>
 
           <div className="flex items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-700 p-1">
@@ -201,7 +232,7 @@ export const TextEditModal: React.FC<TextEditModalProps> = ({
               value={fontSizePt}
               onChange={(e) => setFontSizePt(Number(e.target.value))}
               aria-label={`${t.fontSize} slider`}
-              className="flex-1 accent-[var(--accent)]"
+              className="flex-1 accent-[var(--accent-primary)]"
             />
             <input
               type="number"
@@ -299,7 +330,7 @@ export const TextEditModal: React.FC<TextEditModalProps> = ({
                 onClick={() => setBackgroundColor(bg.id)}
                 className={`min-h-[32px] rounded-lg border px-2 text-xs font-medium transition-colors ${
                   backgroundColor === bg.id
-                    ? 'border-[var(--accent)] accent-soft-bg accent-text'
+                    ? 'border-[var(--accent-primary)] accent-soft-bg accent-text'
                     : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
                 }`}
               >
@@ -320,7 +351,7 @@ export const TextEditModal: React.FC<TextEditModalProps> = ({
               value={opacity}
               onChange={(e) => setOpacity(Number(e.target.value))}
               aria-label={t.opacityLabel}
-              className="w-20 accent-[var(--accent)]"
+              className="w-20 accent-[var(--accent-primary)]"
             />
             <span className="text-xs tabular-nums text-slate-700 dark:text-slate-300 w-9 text-end">
               {Math.round(opacity * 100)}%
