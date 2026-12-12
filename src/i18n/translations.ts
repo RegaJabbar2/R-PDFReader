@@ -3,11 +3,14 @@ import type {LanguageCode} from '../types/pdf';
 export interface TranslationStrings {
   appName: string;
   versionLabel: string;
+  createdByText: string;
+  aboutSection: string;
   navPdfFiles: string;
   navCombine: string;
   navScan: string;
   navSettings: string;
   openPdf: string;
+  newBlankPdf: string;
   recentOpenedPdfs: string;
   searchFilesPlaceholder: string;
   noRecentPdfsTitle: string;
@@ -16,6 +19,7 @@ export interface TranslationStrings {
   pageLabel: string;
   pagesLabel: string;
   signedBadge: string;
+  favoriteLabel: string;
   deleteFile: string;
   renameFile: string;
   duplicateFile: string;
@@ -23,8 +27,10 @@ export interface TranslationStrings {
   sortRecent: string;
   sortName: string;
   sortSize: string;
+  sortPages: string;
   filterAll: string;
   filterSigned: string;
+  filterFavorites: string;
   selectMode: string;
   cancelSelect: string;
   deleteSelected: string;
@@ -52,6 +58,10 @@ export interface TranslationStrings {
   pageRangeLabel: string;
   pageRangePlaceholder: string;
   addPageNumbers: string;
+  normalizeA4: string;
+  interleavePages: string;
+  sortQueueAz: string;
+  clearQueue: string;
 
   // Settings
   settingsTitle: string;
@@ -90,6 +100,7 @@ export interface TranslationStrings {
   cameraUnavailableTitle: string;
   cameraUnavailableDesc: string;
   capturePage: string;
+  switchCamera: string;
   importPhoto: string;
   useSampleScan: string;
   scannedPagesCount: string;
@@ -99,6 +110,11 @@ export interface TranslationStrings {
   filterGrayscale: string;
   brightnessLabel: string;
   contrastLabel: string;
+  trimEdgesLabel: string;
+  paperSizeLabel: string;
+  paperAuto: string;
+  paperA4: string;
+  paperLetter: string;
   moveLeft: string;
   moveRight: string;
   rotatePage: string;
@@ -115,18 +131,30 @@ export interface TranslationStrings {
   newFileName: string;
   saveToLibraryCopy: string;
   downloadToDevice: string;
+  includePageNumbers: string;
   saveAsConfirm: string;
   savedAsNotice: string;
   exportPdf: string;
+  exportPng: string;
   sharePdf: string;
   savedNotice: string;
+  pngExportedNotice: string;
   undo: string;
   redo: string;
   searchInPdf: string;
   searchPlaceholder: string;
+  prevMatch: string;
+  nextMatch: string;
   noMatches: string;
   matchesFound: string;
+  paperThemeLabel: string;
+  paperDefault: string;
+  paperSepia: string;
+  paperNight: string;
   nightPaper: string;
+  singlePageMode: string;
+  scrollMode: string;
+  goToPageLabel: string;
   zoomIn: string;
   zoomOut: string;
   fitWidth: string;
@@ -159,6 +187,14 @@ export interface TranslationStrings {
   editTextHint: string;
   addNewText: string;
   tapPageToAddText: string;
+  findReplaceBtn: string;
+  findTextLabel: string;
+  replaceWithLabel: string;
+  matchCaseLabel: string;
+  replaceAllBtn: string;
+  replacedCountNotice: string;
+  snapToGridLabel: string;
+  centerHorizLabel: string;
   editTextElement: string;
   editInline: string;
   textStyleMore: string;
@@ -190,9 +226,15 @@ export interface TranslationStrings {
   signDocumentTitle: string;
   drawSignature: string;
   typeSignature: string;
+  uploadSignature: string;
   savedSignatures: string;
+  chooseSignatureImage: string;
   signerName: string;
   signerNamePlaceholder: string;
+  signerRoleLabel: string;
+  signerRolePlaceholder: string;
+  signatureSizeLabel: string;
+  addDateStampBtn: string;
   inkColor: string;
   penThickness: string;
   clearCanvas: string;
@@ -214,10 +256,12 @@ export interface TranslationStrings {
   toolCircle: string;
   toolLine: string;
   toolArrow: string;
+  toolDoubleArrow: string;
   toolCheckmark: string;
   toolStamp: string;
   toolWhiteout: string;
   toolNote: string;
+  dashedStrokeLabel: string;
   stampApproved: string;
   stampConfidential: string;
   stampDraft: string;
@@ -235,8 +279,13 @@ export interface TranslationStrings {
   moveDown: string;
   rotate90: string;
   rotateLeft90: string;
+  rotateAll90: string;
+  reverseOrderBtn: string;
   duplicatePage: string;
   insertBlankPage: string;
+  templateBlank: string;
+  templateLined: string;
+  templateGrid: string;
   mergePdf: string;
   extractPagesBtn: string;
   extractedNotice: string;
@@ -247,20 +296,25 @@ export interface TranslationStrings {
 
 const en: TranslationStrings = {
   appName: 'R-PDFReader',
-  versionLabel: 'Version 0.1.0',
+  versionLabel: 'Version 0.2.0',
+  createdByText: 'Created by Rega Jabbar',
+  aboutSection: 'About',
   navPdfFiles: 'Pdf Files',
   navCombine: 'Combine PDF Files',
   navScan: 'Scan',
   navSettings: 'Settings',
   openPdf: 'Open PDF',
+  newBlankPdf: 'New PDF',
   recentOpenedPdfs: 'Recent Opened PDF Files',
   searchFilesPlaceholder: 'Search recent PDF files...',
   noRecentPdfsTitle: 'No recent PDF files',
-  noRecentPdfsDesc: 'Tap Open PDF at the top left to read, edit text, draw, or sign any local PDF document offline.',
+  noRecentPdfsDesc:
+    'Tap Open PDF at the top left to read, edit text, draw, or sign any local PDF document.',
   loadSamplePdf: 'Load Sample PDF',
   pageLabel: 'page',
   pagesLabel: 'pages',
   signedBadge: 'Signed',
+  favoriteLabel: 'Favorite',
   deleteFile: 'Delete file',
   renameFile: 'Rename file',
   duplicateFile: 'Duplicate file',
@@ -268,8 +322,10 @@ const en: TranslationStrings = {
   sortRecent: 'Recent',
   sortName: 'Name',
   sortSize: 'Size',
+  sortPages: 'Pages',
   filterAll: 'All',
   filterSigned: 'Signed',
+  filterFavorites: 'Favorites',
   selectMode: 'Select',
   cancelSelect: 'Done',
   deleteSelected: 'Delete Selected',
@@ -278,11 +334,12 @@ const en: TranslationStrings = {
   installApp: 'Install App',
   installIosTitle: 'Install R-PDFReader',
   installIosStep1: 'Tap the Share button in your browser toolbar.',
-  installIosStep2: 'Choose Add to Home Screen for offline access.',
+  installIosStep2: 'Choose Add to Home Screen.',
   close: 'Close',
 
   combineTitle: 'Combine PDF Files',
-  combineSubtitle: 'Select two or more PDF files, set custom page ranges, and merge them into one PDF offline.',
+  combineSubtitle:
+    'Select two or more PDF files, set custom page ranges, normalize sizes or interleave, and merge cleanly.',
   addFromDevice: 'Add PDFs from Device',
   addFromLibrary: 'Add from Recent PDFs',
   selectedForCombine: 'Files to Combine',
@@ -296,6 +353,10 @@ const en: TranslationStrings = {
   pageRangeLabel: 'Pages',
   pageRangePlaceholder: 'All (or 1-3, 5)',
   addPageNumbers: 'Add page numbers in footer',
+  normalizeA4: 'Normalize all pages to A4 size',
+  interleavePages: 'Interleave pages (alternating order)',
+  sortQueueAz: 'Sort A–Z',
+  clearQueue: 'Clear Queue',
 
   settingsTitle: 'Settings',
   appearanceSection: 'Appearance',
@@ -317,7 +378,7 @@ const en: TranslationStrings = {
   pinSaved: 'Signing PIN saved locally',
   defaultSignerName: 'Default Signer Name',
   defaultSignerNamePlaceholder: 'Auto-fill when signing documents',
-  storageSection: 'Offline Storage',
+  storageSection: 'Local Storage',
   clearSavedSignatures: 'Clear Saved Signatures',
   clearAllRecentPdfs: 'Clear All Recent PDFs',
   clearedRecentPdfs: 'All recent PDF files permanently deleted',
@@ -330,9 +391,11 @@ const en: TranslationStrings = {
 
   scanTitle: 'Document Scanner',
   cameraUnavailableTitle: 'Camera preview unavailable',
-  cameraUnavailableDesc: 'Allow camera permission or import a document photo from your device to convert it into a crisp offline PDF.',
+  cameraUnavailableDesc:
+    'Allow camera permission or import document photos from your device to build a crisp multi-page PDF.',
   capturePage: 'Capture Page',
-  importPhoto: 'Import Photo',
+  switchCamera: 'Flip Camera',
+  importPhoto: 'Import Photos',
   useSampleScan: 'Scan Demo Page',
   scannedPagesCount: 'Scanned Pages',
   filterOriginal: 'Original',
@@ -341,6 +404,11 @@ const en: TranslationStrings = {
   filterGrayscale: 'Grayscale',
   brightnessLabel: 'Brightness',
   contrastLabel: 'Contrast',
+  trimEdgesLabel: 'Edge Trim',
+  paperSizeLabel: 'Paper Size',
+  paperAuto: 'Auto',
+  paperA4: 'A4',
+  paperLetter: 'Letter',
   moveLeft: 'Move earlier',
   moveRight: 'Move later',
   rotatePage: 'Rotate',
@@ -356,18 +424,30 @@ const en: TranslationStrings = {
   newFileName: 'New File Name',
   saveToLibraryCopy: 'Save as a new document in Recent PDFs',
   downloadToDevice: 'Download PDF file to device',
+  includePageNumbers: 'Embed footer page numbers (1 / N)',
   saveAsConfirm: 'Save Copy',
   savedAsNotice: 'Saved new PDF copy locally',
   exportPdf: 'Export PDF',
+  exportPng: 'Page PNG',
   sharePdf: 'Share',
   savedNotice: 'Saved to local library with SHA-256 integrity seal',
+  pngExportedNotice: 'Exported current page as PNG image',
   undo: 'Undo',
   redo: 'Redo',
   searchInPdf: 'Search',
   searchPlaceholder: 'Search text inside PDF...',
+  prevMatch: 'Prev',
+  nextMatch: 'Next',
   noMatches: 'No matches',
   matchesFound: 'matches',
+  paperThemeLabel: 'Paper',
+  paperDefault: 'White',
+  paperSepia: 'Sepia',
+  paperNight: 'Night',
   nightPaper: 'Night Paper',
+  singlePageMode: 'Single Page',
+  scrollMode: 'Scroll All',
+  goToPageLabel: 'Page',
   zoomIn: 'Zoom in',
   zoomOut: 'Zoom out',
   fitWidth: 'Fit',
@@ -395,9 +475,18 @@ const en: TranslationStrings = {
   saveProperties: 'Update Metadata',
   propertiesSavedNotice: 'Document metadata queued — tap Save to embed',
 
-  editTextHint: 'Drag any text to move it freely, tap to select, or double-tap to edit inline.',
+  editTextHint:
+    'Drag any text freely, tap to select, double-tap to edit inline, or use Find & Replace.',
   addNewText: 'Add Text',
   tapPageToAddText: 'Tap Page',
+  findReplaceBtn: 'Find & Replace',
+  findTextLabel: 'Find text',
+  replaceWithLabel: 'Replace with',
+  matchCaseLabel: 'Match case',
+  replaceAllBtn: 'Replace All',
+  replacedCountNotice: 'Replaced occurrences:',
+  snapToGridLabel: 'Snap Grid',
+  centerHorizLabel: 'Center',
   editTextElement: 'Advanced Text Style',
   editInline: 'Edit',
   textStyleMore: 'Style',
@@ -428,16 +517,23 @@ const en: TranslationStrings = {
   signDocumentTitle: 'Secure Digital Signature',
   drawSignature: 'Draw',
   typeSignature: 'Type',
+  uploadSignature: 'Image',
   savedSignatures: 'Saved',
+  chooseSignatureImage: 'Choose PNG/JPG Signature Image',
   signerName: 'Signer Full Name',
   signerNamePlaceholder: 'e.g. Azad Mohammed',
+  signerRoleLabel: 'Signer Title / Role (optional)',
+  signerRolePlaceholder: 'e.g. Managing Director',
+  signatureSizeLabel: 'Signature Size',
+  addDateStampBtn: 'Date Stamp',
   inkColor: 'Ink Color',
   penThickness: 'Pen Width',
   clearCanvas: 'Clear',
   includeSecuritySeal: 'Embed SHA-256 verification stamp & timestamp',
   saveSignatureForReuse: 'Save signature for future documents',
   placeSignature: 'Place Signature on Page',
-  tapPageToPlaceSignature: 'Tap anywhere on the PDF page to stamp your signature (drag placed signatures to adjust)',
+  tapPageToPlaceSignature:
+    'Tap anywhere on the PDF page to stamp your signature (drag placed signatures to adjust)',
   securityPinRequired: 'Enter Signing PIN to Unlock',
   unlockAndSign: 'Unlock',
   wrongPin: 'Incorrect 4-digit PIN',
@@ -451,10 +547,12 @@ const en: TranslationStrings = {
   toolCircle: 'Circle',
   toolLine: 'Line',
   toolArrow: 'Arrow',
+  toolDoubleArrow: 'Double Arrow',
   toolCheckmark: 'Check',
   toolStamp: 'Stamp',
   toolWhiteout: 'Eraser',
   toolNote: 'Note',
+  dashedStrokeLabel: 'Dashed',
   stampApproved: 'APPROVED',
   stampConfidential: 'CONFIDENTIAL',
   stampDraft: 'DRAFT',
@@ -471,8 +569,13 @@ const en: TranslationStrings = {
   moveDown: 'Move Down',
   rotate90: 'Rotate Right 90°',
   rotateLeft90: 'Rotate Left 90°',
+  rotateAll90: 'Rotate All 90°',
+  reverseOrderBtn: 'Reverse Order',
   duplicatePage: 'Duplicate Page',
-  insertBlankPage: 'Add Blank Page',
+  insertBlankPage: 'Add Page',
+  templateBlank: 'Blank',
+  templateLined: 'Lined',
+  templateGrid: 'Grid',
   mergePdf: 'Merge PDF',
   extractPagesBtn: 'Extract Selected',
   extractedNotice: 'Extracted selected pages to a new PDF',
@@ -483,20 +586,25 @@ const en: TranslationStrings = {
 
 const ku: TranslationStrings = {
   appName: 'R-PDFReader',
-  versionLabel: 'وەشانی 0.1.0',
+  versionLabel: 'وەشانی 0.2.0',
+  createdByText: 'Created by Rega Jabbar',
+  aboutSection: 'دەربارە',
   navPdfFiles: 'فایلەکانی PDF',
   navCombine: 'تێکەڵکردنی PDF',
   navScan: 'سکانکردن',
   navSettings: 'ڕێکخستنەکان',
   openPdf: 'کردنەوەی PDF',
+  newBlankPdf: 'PDFی نوێ',
   recentOpenedPdfs: 'دوایین فایلە PDFە کراوەکان',
   searchFilesPlaceholder: 'گەڕان لە فایلە PDFەکاندا...',
   noRecentPdfsTitle: 'هیچ فایلێکی PDFی نوێ نییە',
-  noRecentPdfsDesc: 'پەنجە بنێ بە کردنەوەی PDF لە سەرەوە بۆ خوێندنەوە، دەستکاریکردنی دەق، کێشان، یان واژۆکردنی بەبێ ئینتەرنێت.',
+  noRecentPdfsDesc:
+    'پەنجە بنێ بە کردنەوەی PDF لە سەرەوە بۆ خوێندنەوە، دەستکاریکردنی دەق، کێشان، یان واژۆکردنی بەڵگەنامەکان.',
   loadSamplePdf: 'کردنەوەی نموونەی PDF',
   pageLabel: 'لاپەڕە',
   pagesLabel: 'لاپەڕە',
   signedBadge: 'واژۆکراو',
+  favoriteLabel: 'دڵخواز',
   deleteFile: 'سڕینەوەی فایل',
   renameFile: 'گۆڕینی ناو',
   duplicateFile: 'لەبەرگرتنەوەی فایل',
@@ -504,8 +612,10 @@ const ku: TranslationStrings = {
   sortRecent: 'نوێترین',
   sortName: 'ناو',
   sortSize: 'قەبارە',
+  sortPages: 'لاپەڕەکان',
   filterAll: 'هەمووی',
   filterSigned: 'واژۆکراو',
+  filterFavorites: 'دڵخوازەکان',
   selectMode: 'هەڵبژاردن',
   cancelSelect: 'تەواو',
   deleteSelected: 'سڕینەوەی دیاریکراوەکان',
@@ -514,11 +624,12 @@ const ku: TranslationStrings = {
   installApp: 'دامەزراندنی ئەپ',
   installIosTitle: 'دامەزراندنی R-PDFReader',
   installIosStep1: 'پەنجە بنێ بە دوگمەی Share لە وێبگەڕەکەت.',
-  installIosStep2: 'Add to Home Screen هەڵبژێرە بۆ بەکارهێنانی بێ ئینتەرنێت.',
+  installIosStep2: 'Add to Home Screen هەڵبژێرە.',
   close: 'داخستن',
 
   combineTitle: 'تێکەڵکردنی فایلە PDFەکان',
-  combineSubtitle: 'دوو یان زیاتر لە فایلە PDFەکان هەڵبژێرە، مەودای لاپەڕەکان دیاری بکە و تێکەڵیان بکە.',
+  combineSubtitle:
+    'دوو یان زیاتر لە فایلە PDFەکان هەڵبژێرە، مەودای لاپەڕەکان دیاری بکە و تێکەڵیان بکە.',
   addFromDevice: 'زیادکردنی PDF لە ئامێر',
   addFromLibrary: 'زیادکردن لە دوایین فایلەکان',
   selectedForCombine: 'فایلە هەڵبژێردراوەکان',
@@ -532,6 +643,10 @@ const ku: TranslationStrings = {
   pageRangeLabel: 'لاپەڕەکان',
   pageRangePlaceholder: 'هەمووی (یان 1-3, 5)',
   addPageNumbers: 'دانانی ژمارەی لاپەڕە لە خوارەوە',
+  normalizeA4: 'یەکسانکردنی هەموو لاپەڕەکان بۆ قەبارەی A4',
+  interleavePages: 'تێکەڵکردنی لاپەڕەکان بە یەکدوای یەک',
+  sortQueueAz: 'ڕیزکردن A–Z',
+  clearQueue: 'پاککردنەوەی لیست',
 
   settingsTitle: 'ڕێکخستنەکان',
   appearanceSection: 'ڕووکار',
@@ -566,8 +681,10 @@ const ku: TranslationStrings = {
 
   scanTitle: 'سکانەری بەڵگەنامە',
   cameraUnavailableTitle: 'کامێرا بەردەست نییە',
-  cameraUnavailableDesc: 'ڕێگە بە کامێرا بدە یان وێنەی بەڵگەنامە لە ئامێرەکەتەوە بهێنە بۆ گۆڕینی بۆ PDF.',
+  cameraUnavailableDesc:
+    'ڕێگە بە کامێرا بدە یان وێنەی بەڵگەنامە لە ئامێرەکەتەوە بهێنە بۆ گۆڕینی بۆ PDF.',
   capturePage: 'وێنەگرتنی لاپەڕە',
+  switchCamera: 'گۆڕینی کامێرا',
   importPhoto: 'هێنانی وێنە',
   useSampleScan: 'نموونەی سکان',
   scannedPagesCount: 'لاپەڕە سکانکراوەکان',
@@ -577,6 +694,11 @@ const ku: TranslationStrings = {
   filterGrayscale: 'خۆڵەمێشی',
   brightnessLabel: 'ڕووناکی',
   contrastLabel: 'کۆنتراست',
+  trimEdgesLabel: 'بڕینی قەراغەکان',
+  paperSizeLabel: 'قەبارەی کاغەز',
+  paperAuto: 'خۆکار',
+  paperA4: 'A4',
+  paperLetter: 'Letter',
   moveLeft: 'بۆ پێشەوە',
   moveRight: 'بۆ دواوە',
   rotatePage: 'سوڕاندن',
@@ -592,18 +714,30 @@ const ku: TranslationStrings = {
   newFileName: 'ناوی فایلی نوێ',
   saveToLibraryCopy: 'پاشەکەوتکردن وەک کۆپیەکی نوێ لە دوایین فایلەکان',
   downloadToDevice: 'داگرتنی فایلی PDF بۆ ئامێر',
+  includePageNumbers: 'دانانی ژمارەی لاپەڕە لە خوارەوە (1 / N)',
   saveAsConfirm: 'پاشەکەوتکردنی کۆپی',
   savedAsNotice: 'کۆپیەکی نوێی PDF پاشەکەوتکرا',
   exportPdf: 'داگرتنی PDF',
+  exportPng: 'وێنەی PNG',
   sharePdf: 'هاوبەشکردن',
   savedNotice: 'لە بیرگەی ناوخۆیی پاشەکەوتکرا بە مۆری SHA-256',
+  pngExportedNotice: 'لاپەڕەی ئێستا وەک وێنەی PNG داگیرا',
   undo: 'گەڕانەوە',
   redo: 'پێشەوە',
   searchInPdf: 'گەڕان',
   searchPlaceholder: 'گەڕان بۆ دەق لە ناو PDF...',
+  prevMatch: 'پێشوو',
+  nextMatch: 'دواتر',
   noMatches: 'هیچ نەدۆزرایەوە',
   matchesFound: 'ئەنجام',
+  paperThemeLabel: 'کاغەز',
+  paperDefault: 'سپی',
+  paperSepia: 'سێپیا',
+  paperNight: 'شەو',
   nightPaper: 'کاغەزی شەو',
+  singlePageMode: 'تاک لاپەڕە',
+  scrollMode: 'هەموو لاپەڕەکان',
+  goToPageLabel: 'لاپەڕە',
   zoomIn: 'گەورەکردن',
   zoomOut: 'بچووککردنەوە',
   fitWidth: 'گونجاندن',
@@ -631,9 +765,18 @@ const ku: TranslationStrings = {
   saveProperties: 'نوێکردنەوەی زانیاری',
   propertiesSavedNotice: 'زانیاری بەڵگەنامە ئامادەکرا — Save دابگرە بۆ جێگیرکردن',
 
-  editTextHint: 'هەر دەقێک ڕابکێشە بۆ گواستنەوەی، پەنجەی لێبدە بۆ هەڵبژاردن، یان دوو جار پەنجەی لێبدە بۆ دەستکاری.',
+  editTextHint:
+    'هەر دەقێک ڕابکێشە بۆ گواستنەوەی، پەنجەی لێبدە بۆ هەڵبژاردن، یان گەڕان و گۆڕین بەکاربهێنە.',
   addNewText: 'زیادکردنی دەق',
   tapPageToAddText: 'پەنجە لە لاپەڕە',
+  findReplaceBtn: 'گەڕان و گۆڕین',
+  findTextLabel: 'دۆزینەوەی دەق',
+  replaceWithLabel: 'گۆڕین بۆ',
+  matchCaseLabel: 'پیتی گەورە/بچووک',
+  replaceAllBtn: 'گۆڕینی هەمووی',
+  replacedCountNotice: 'دانە گۆڕدرا:',
+  snapToGridLabel: 'ڕیزکردنی تۆڕ',
+  centerHorizLabel: 'ناوەڕاست',
   editTextElement: 'ڕێکخستنی پێشکەوتووی دەق',
   editInline: 'دەستکاری',
   textStyleMore: 'شێواز',
@@ -664,16 +807,23 @@ const ku: TranslationStrings = {
   signDocumentTitle: 'واژۆی دیجیتاڵی پارێزراو',
   drawSignature: 'کێشان',
   typeSignature: 'نووسین',
+  uploadSignature: 'وێنە',
   savedSignatures: 'پاشەکەوتکراو',
+  chooseSignatureImage: 'وێنەی واژۆ هەڵبژێرە (PNG/JPG)',
   signerName: 'ناوی تەواوی واژۆکار',
   signerNamePlaceholder: 'نموونە: ئازاد محەمەد',
+  signerRoleLabel: 'پلە یان ناونیشان (ئارەزوومەندانە)',
+  signerRolePlaceholder: 'نموونە: بەڕێوەبەری گشتی',
+  signatureSizeLabel: 'قەبارەی واژۆ',
+  addDateStampBtn: 'مۆری بەروار',
   inkColor: 'ڕەنگی مەرەکەب',
   penThickness: 'ئەستووری قەڵەم',
   clearCanvas: 'سڕینەوە',
   includeSecuritySeal: 'دانانی مۆری دڵنیایی SHA-256 و کات',
   saveSignatureForReuse: 'پاشەکەوتکردنی واژۆ بۆ جاری داهاتوو',
   placeSignature: 'دانانی واژۆ لەسەر لاپەڕە',
-  tapPageToPlaceSignature: 'پەنجە بنێ بە هەر شوێنێکی لاپەڕەکەدا بۆ دانانی واژۆ (دەتوانیت ڕایبکێشیت)',
+  tapPageToPlaceSignature:
+    'پەنجە بنێ بە هەر شوێنێکی لاپەڕەکەدا بۆ دانانی واژۆ (دەتوانیت ڕایبکێشیت)',
   securityPinRequired: 'کۆدی واژۆ بنووسە بۆ کردنەوە',
   unlockAndSign: 'کردنەوە',
   wrongPin: 'کۆدی ٤ ژمارەیی هەڵەیە',
@@ -687,10 +837,12 @@ const ku: TranslationStrings = {
   toolCircle: 'بازنە',
   toolLine: 'هێڵ',
   toolArrow: 'تیر',
+  toolDoubleArrow: 'دوو تیر',
   toolCheckmark: 'نیشانەی ڕاست',
   toolStamp: 'مۆر',
   toolWhiteout: 'سڕینەوە',
   toolNote: 'تێبینی',
+  dashedStrokeLabel: 'هێڵی پچڕپچڕ',
   stampApproved: 'APPROVED',
   stampConfidential: 'CONFIDENTIAL',
   stampDraft: 'DRAFT',
@@ -707,8 +859,13 @@ const ku: TranslationStrings = {
   moveDown: 'بۆ خوارەوە',
   rotate90: 'سوڕاندن بۆ ڕاست ٩٠°',
   rotateLeft90: 'سوڕاندن بۆ چەپ ٩٠°',
+  rotateAll90: 'سوڕاندنی هەمووی ٩٠°',
+  reverseOrderBtn: 'پێچەوانەکردنی ڕیزبەندی',
   duplicatePage: 'لەبەرگرتنەوەی لاپەڕە',
-  insertBlankPage: 'لاپەڕەی بەتاڵ',
+  insertBlankPage: 'لاپەڕەی نوێ',
+  templateBlank: 'بەتاڵ',
+  templateLined: 'هێڵدار',
+  templateGrid: 'تۆڕ',
   mergePdf: 'تێکەڵکردنی PDF',
   extractPagesBtn: 'جیاکردنەوەی دیاریکراو',
   extractedNotice: 'لاپەڕە دیاریکراوەکان جیاکرانەوە بۆ PDFیەکی نوێ',

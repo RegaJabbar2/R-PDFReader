@@ -2,6 +2,7 @@ import React, {useRef, useState} from 'react';
 import {
   ArrowDown,
   ArrowUp,
+  ArrowUpDown,
   Combine,
   FilePlus,
   FileText,
@@ -44,6 +45,8 @@ export const CombinePdfsView: React.FC<CombinePdfsViewProps> = ({
     `${t.combinedFileName}_${new Date().toISOString().slice(0, 10)}`,
   );
   const [addPageNumbers, setAddPageNumbers] = useState(false);
+  const [normalizeToA4, setNormalizeToA4] = useState(false);
+  const [interleave, setInterleave] = useState(false);
   const [isCombining, setIsCombining] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -94,6 +97,10 @@ export const CombinePdfsView: React.FC<CombinePdfsViewProps> = ({
     });
   };
 
+  const sortQueueAlphabetically = () => {
+    setQueue((prev) => [...prev].sort((a, b) => a.name.localeCompare(b.name)));
+  };
+
   const updateRange = (id: string, pageRange: string) => {
     setQueue((prev) =>
       prev.map((item) => (item.id === id ? {...item, pageRange} : item)),
@@ -122,10 +129,12 @@ export const CombinePdfsView: React.FC<CombinePdfsViewProps> = ({
           pageIndices: parsePageRanges(q.pageRange, q.pageCount),
         })),
         cleanName,
-        {addPageNumbers},
+        {addPageNumbers, normalizeToA4, interleave},
       );
       onCombinedCreated(cleanName, bytes, sha256, pageCount);
       setQueue([]);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : t.needTwoFiles);
     } finally {
       setIsCombining(false);
     }
@@ -172,14 +181,35 @@ export const CombinePdfsView: React.FC<CombinePdfsViewProps> = ({
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-start">
         {/* Selected Queue to Combine */}
         <section className="lg:col-span-7 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-4">
-          <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 pb-2.5">
             <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
               {t.selectedForCombine} ({queue.length})
             </h3>
-            <span className="text-xs font-medium tabular-nums text-slate-500 dark:text-slate-400">
-              {totalSelectedPages}{' '}
-              {totalSelectedPages === 1 ? t.pageLabel : t.pagesLabel}
-            </span>
+            <div className="flex items-center gap-2">
+              {queue.length > 1 && (
+                <button
+                  type="button"
+                  onClick={sortQueueAlphabetically}
+                  className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
+                >
+                  <ArrowUpDown className="h-3.5 w-3.5" />
+                  <span>{t.sortQueueAz}</span>
+                </button>
+              )}
+              {queue.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setQueue([])}
+                  className="inline-flex min-h-[32px] items-center rounded-lg px-2 text-xs font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 whitespace-nowrap"
+                >
+                  {t.clearQueue}
+                </button>
+              )}
+              <span className="text-xs font-medium tabular-nums text-slate-500 dark:text-slate-400">
+                {totalSelectedPages}{' '}
+                {totalSelectedPages === 1 ? t.pageLabel : t.pagesLabel}
+              </span>
+            </div>
           </div>
 
           {queue.length === 0 ? (
@@ -272,15 +302,35 @@ export const CombinePdfsView: React.FC<CombinePdfsViewProps> = ({
               aria-label={t.combinedFileName}
               className="min-h-[44px] w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 text-sm text-slate-900 dark:text-slate-100"
             />
-            <label className="flex items-center gap-2.5 text-xs font-medium text-slate-700 dark:text-slate-300 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={addPageNumbers}
-                onChange={(e) => setAddPageNumbers(e.target.checked)}
-                className="h-4 w-4 rounded accent-[var(--accent-primary)]"
-              />
-              <span>{t.addPageNumbers}</span>
-            </label>
+            <div className="space-y-2">
+              <label className="flex items-center gap-2.5 text-xs font-medium text-slate-700 dark:text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={addPageNumbers}
+                  onChange={(e) => setAddPageNumbers(e.target.checked)}
+                  className="h-4 w-4 rounded accent-[var(--accent-primary)]"
+                />
+                <span>{t.addPageNumbers}</span>
+              </label>
+              <label className="flex items-center gap-2.5 text-xs font-medium text-slate-700 dark:text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={normalizeToA4}
+                  onChange={(e) => setNormalizeToA4(e.target.checked)}
+                  className="h-4 w-4 rounded accent-[var(--accent-primary)]"
+                />
+                <span>{t.normalizeA4}</span>
+              </label>
+              <label className="flex items-center gap-2.5 text-xs font-medium text-slate-700 dark:text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={interleave}
+                  onChange={(e) => setInterleave(e.target.checked)}
+                  className="h-4 w-4 rounded accent-[var(--accent-primary)]"
+                />
+                <span>{t.interleavePages}</span>
+              </label>
+            </div>
             {errorMsg && (
               <p className="text-xs font-medium text-red-600 dark:text-red-400" role="alert">
                 {errorMsg}

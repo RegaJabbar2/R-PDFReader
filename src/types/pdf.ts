@@ -22,6 +22,7 @@ export interface StoredPdfFile {
   lastOpenedAt: number;
   updatedAt: number;
   isSigned: boolean;
+  isFavorite?: boolean;
   sha256?: string;
 }
 
@@ -83,6 +84,7 @@ export type AnnotationTool =
   | 'circle'
   | 'line'
   | 'arrow'
+  | 'doubleArrow'
   | 'checkmark'
   | 'stamp'
   | 'whiteout'
@@ -94,6 +96,8 @@ export interface PdfAnnotation {
   type: AnnotationTool;
   color: string;
   strokeWidth: number;
+  opacity?: number;
+  dashed?: boolean;
   xRatio: number;
   yRatio: number;
   widthRatio: number;
@@ -108,6 +112,7 @@ export interface PlacedSignature {
   pageIndex: number;
   dataUrl: string;
   signerName: string;
+  signerTitle?: string;
   signedAtIso: string;
   xRatio: number;
   yRatio: number;
@@ -116,11 +121,15 @@ export interface PlacedSignature {
   includeVerificationStamp: boolean;
 }
 
+export type BlankPageTemplate = 'blank' | 'lined' | 'grid';
+
 export interface PageOperationState {
   // Ordered list of original 0-based page indices, or -1 for an inserted blank page
   pageOrder: number[];
   // Map of position index in pageOrder -> rotation in degrees (0, 90, 180, 270)
   rotations: Record<number, number>;
+  // Optional template for inserted blank pages (-1) at position index
+  pageTemplates?: Record<number, BlankPageTemplate>;
 }
 
 export interface WatermarkConfig {
@@ -146,8 +155,11 @@ export interface EditorStateSnapshot {
 }
 
 export type EditorMode = 'read' | 'editText' | 'draw' | 'sign' | 'annotate' | 'pages';
+export type PaperTheme = 'default' | 'sepia' | 'night';
+export type ViewLayoutMode = 'scroll' | 'single';
 
 export type ScanFilter = 'original' | 'document_bw' | 'magic_color' | 'grayscale';
+export type ScanPaperSize = 'auto' | 'a4' | 'letter';
 
 export interface ScannedPage {
   id: string;
@@ -157,5 +169,5 @@ export interface ScannedPage {
   rotation: number;
   brightness?: number;
   contrast?: number;
+  trimPercent?: number;
 }
-

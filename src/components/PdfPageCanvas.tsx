@@ -14,8 +14,10 @@ import {
 } from 'lucide-react';
 import type {
   AnnotationTool,
+  BlankPageTemplate,
   EditorMode,
   ExtractedTextItem,
+  PaperTheme,
   PdfAnnotation,
   PlacedSignature,
   TextEditOverlay,
@@ -45,7 +47,7 @@ interface ActiveTextDrag {
   moved: boolean;
 }
 
-interface ActiveSignatureDrag {
+interface ActiveBoxDrag {
   id: string;
   startClientX: number;
   startClientY: number;
@@ -61,16 +63,20 @@ interface ActiveSignatureDrag {
 interface PdfPageCanvasProps {
   pdfProxy: pdfjsLib.PDFDocumentProxy | null;
   sourcePageIndex: number; // -1 for inserted blank page
+  blankTemplate?: BlankPageTemplate;
   displayPageNumber: number;
   totalPages: number;
   pageWidthPt: number;
   rotationDeg: number;
   renderWidthPx: number;
-  nightPaper: boolean;
+  paperTheme: PaperTheme;
   mode: EditorMode;
+  snapToGrid?: boolean;
   activeAnnotationTool: AnnotationTool;
   annotationColor: string;
   annotationStroke: number;
+  annotationDashed?: boolean;
+  annotationOpacity?: number;
   activeStampText: string;
   watermark?: WatermarkConfig | null;
   extractedItems: ExtractedTextItem[];
@@ -103,6 +109,7 @@ interface PdfPageCanvasProps {
   onDeleteSelectedText: () => void;
   onPlaceNewTextAt: (pageIndex: number, xRatio: number, yRatio: number) => void;
   onAddAnnotation: (ann: PdfAnnotation) => void;
+  onMoveAnnotation: (id: string, xRatio: number, yRatio: number) => void;
   onDeleteAnnotation: (id: string) => void;
   onPlaceSignatureAt: (pageIndex: number, xRatio: number, yRatio: number) => void;
   onMoveSignature: (id: string, xRatio: number, yRatio: number) => void;
@@ -124,16 +131,20 @@ function getFontFamilyCss(family?: TextFontFamily): string {
 export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
   pdfProxy,
   sourcePageIndex,
+  blankTemplate = 'blank',
   displayPageNumber,
   totalPages,
   pageWidthPt,
   rotationDeg,
   renderWidthPx,
-  nightPaper,
+  paperTheme,
   mode,
+  snapToGrid = false,
   activeAnnotationTool,
   annotationColor,
   annotationStroke,
+  annotationDashed = false,
+  annotationOpacity = 1,
   activeStampText,
   watermark,
   extractedItems,
@@ -158,6 +169,7 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
   onDeleteSelectedText,
   onPlaceNewTextAt,
   onAddAnnotation,
+  onMoveAnnotation,
   onDeleteAnnotation,
   onPlaceSignatureAt,
   onMoveSignature,
@@ -176,7 +188,8 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
   const [dragCurrent, setDragCurrent] = useState<{x: number; y: number} | null>(null);
   const [penPoints, setPenPoints] = useState<Array<{x: number; y: number}>>([]);
   const [textDrag, setTextDrag] = useState<ActiveTextDrag | null>(null);
-  const [sigDrag, setSigDrag] = useState<ActiveSignatureDrag | null>(null);
+  const [sigDrag, setSigDrag] = useState<ActiveBoxDrag | null>(null);
+  const [annDrag, setAnnDrag] = useState<ActiveBoxDrag | null>(null);
   const [inlineDraft, setInlineDraft] = useState('');
   const lastInitInlineIdRef = useRef<string | null>(null);
 
@@ -196,6 +209,39 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
         if (ctx) {
           ctx.fillStyle = '#ffffff';
           ctx.fillRect(0, 0, w, h);
+
+          if (blankTemplate === 'lined') {
+            ctx.strokeStyle = '#cbd5e1';
+            ctx.lineWidth = 1;
+            const step = Math.max(18, Math.round(h / 28));
+            for (let y = step * 2; y < h - step; y += step) {
+              ctx.beginPath();
+              ctx.moveTo(w * 0.07, y);
+              ctx.lineTo(w * 0.93, y);
+              ctx.stroke();
+            }
+            ctx.strokeStyle = '#fca5a5';
+            ctx.beginPath();
+            ctx.moveTo(w * 0.12, step);
+            ctx.lineTo(w * 0.12, h - step);
+            ctx.stroke();
+          } else if (blankTemplate === 'grid') {
+            ctx.strokeStyle = '#e2e8f0';
+            ctx.lineWidth = 1;
+            const step = Math.max(16, Math.round(w / 24));
+            for (let x = step; x < w - step; x += step) {
+              ctx.beginPath();
+              ctx.moveTo(x, step);
+              ctx.lineTo(x, h - step);
+              ctx.stroke();
+            }
+            for (let y = step; y < h - step; y += step) {
+              ctx.beginPath();
+              ctx.moveTo(step, y);
+              ctx.lineTo(w - step, y);
+              ctx.stroke();
+            }
+          }
         }
         if (!cancelled) setPageSize({width: w, height: h});
         return;
@@ -214,7 +260,7 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [pdfProxy, sourcePageIndex, renderWidthPx]);
+  }, [pdfProxy, sourcePageIndex, blankTemplate, renderWidthPx]);
 
   const effectivePageIndex = sourcePageIndex === -1 ? displayPageNumber - 1 : sourcePageIndex;
 
@@ -308,6 +354,7 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
         type: 'checkmark',
         color: annotationColor,
         strokeWidth: Math.max(2.5, annotationStroke),
+        opacity: annotationOpacity,
         xRatio: Math.max(0.01, Math.min(1 - w - 0.01, pt.x - w / 2)),
         yRatio: Math.max(0.01, Math.min(1 - h - 0.01, pt.y - h / 2)),
         widthRatio: w,
@@ -349,13 +396,18 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
         type: 'pen',
         color: annotationColor,
         strokeWidth: annotationStroke,
+        opacity: annotationOpacity,
         xRatio: 0,
         yRatio: 0,
         widthRatio: 1,
         heightRatio: 1,
         points: penPoints,
       });
-    } else if (activeAnnotationTool === 'line' || activeAnnotationTool === 'arrow') {
+    } else if (
+      activeAnnotationTool === 'line' ||
+      activeAnnotationTool === 'arrow' ||
+      activeAnnotationTool === 'doubleArrow'
+    ) {
       const dist = Math.hypot(dragCurrent.x - dragStart.x, dragCurrent.y - dragStart.y);
       if (dist > 0.012) {
         onAddAnnotation({
@@ -364,6 +416,8 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
           type: activeAnnotationTool,
           color: annotationColor,
           strokeWidth: annotationStroke,
+          dashed: annotationDashed,
+          opacity: annotationOpacity,
           xRatio: Math.min(dragStart.x, dragCurrent.x),
           yRatio: Math.min(dragStart.y, dragCurrent.y),
           widthRatio: Math.abs(dragCurrent.x - dragStart.x),
@@ -384,6 +438,8 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
           type: activeAnnotationTool,
           color: activeAnnotationTool === 'whiteout' ? '#ffffff' : annotationColor,
           strokeWidth: annotationStroke,
+          dashed: annotationDashed,
+          opacity: annotationOpacity,
           ...box,
         });
       }
@@ -436,6 +492,7 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
         textDrag.origY + dy,
         textDrag.origW,
         textDrag.origH,
+        snapToGrid,
       );
       setTextDrag((prev) =>
         prev
@@ -520,12 +577,52 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
     setSigDrag(null);
   };
 
+  const startAnnDrag = (e: React.PointerEvent<HTMLDivElement>, ann: PdfAnnotation) => {
+    if (!isPointerDrawingMode) return;
+    e.stopPropagation();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setAnnDrag({
+      id: ann.id,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      origX: ann.xRatio,
+      origY: ann.yRatio,
+      widthRatio: ann.widthRatio || 0.18,
+      heightRatio: ann.heightRatio || 0.04,
+      curX: ann.xRatio,
+      curY: ann.yRatio,
+      moved: false,
+    });
+  };
+
+  const moveAnnDrag = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!annDrag || pageSize.width === 0 || pageSize.height === 0) return;
+    e.stopPropagation();
+    const dx = (e.clientX - annDrag.startClientX) / pageSize.width;
+    const dy = (e.clientY - annDrag.startClientY) / pageSize.height;
+    const nextX = Math.max(0.01, Math.min(1 - annDrag.widthRatio, annDrag.origX + dx));
+    const nextY = Math.max(0.01, Math.min(1 - annDrag.heightRatio, annDrag.origY + dy));
+    setAnnDrag((prev) =>
+      prev ? {...prev, curX: nextX, curY: nextY, moved: true} : null,
+    );
+  };
+
+  const endAnnDrag = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!annDrag) return;
+    e.stopPropagation();
+    if (annDrag.moved) {
+      onMoveAnnotation(annDrag.id, annDrag.curX, annDrag.curY);
+    }
+    setAnnDrag(null);
+  };
+
   const previewRect =
     dragStart &&
     dragCurrent &&
     activeAnnotationTool !== 'pen' &&
     activeAnnotationTool !== 'line' &&
-    activeAnnotationTool !== 'arrow'
+    activeAnnotationTool !== 'arrow' &&
+    activeAnnotationTool !== 'doubleArrow'
       ? normalizeRect(dragStart.x, dragStart.y, dragCurrent.x, dragCurrent.y)
       : null;
 
@@ -608,6 +705,9 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
     const headLen = 2.6;
     const a1 = angle + Math.PI * 0.82;
     const a2 = angle - Math.PI * 0.82;
+    const revAngle = angle + Math.PI;
+    const r1 = revAngle + Math.PI * 0.82;
+    const r2 = revAngle - Math.PI * 0.82;
     return {
       sx,
       sy,
@@ -617,8 +717,19 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
       hy1: ey + Math.sin(a1) * headLen,
       hx2: ex + Math.cos(a2) * headLen,
       hy2: ey + Math.sin(a2) * headLen,
+      rx1: sx + Math.cos(r1) * headLen,
+      ry1: sy + Math.sin(r1) * headLen,
+      rx2: sx + Math.cos(r2) * headLen,
+      ry2: sy + Math.sin(r2) * headLen,
     };
   };
+
+  const paperFilterClass =
+    paperTheme === 'night'
+      ? 'invert hue-rotate-180 contrast-90'
+      : paperTheme === 'sepia'
+      ? 'sepia-[.35] brightness-95'
+      : '';
 
   return (
     <div className="flex flex-col items-center">
@@ -643,10 +754,7 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
       >
         {/* Clipped Page Surface (Canvas + SVG Drawings) */}
         <div className="relative h-full w-full overflow-hidden rounded-lg">
-          <canvas
-            ref={canvasRef}
-            className={`block ${nightPaper ? 'invert hue-rotate-180 contrast-90' : ''}`}
-          />
+          <canvas ref={canvasRef} className={`block ${paperFilterClass}`} />
 
           {/* Live Watermark Overlay */}
           {watermark && watermark.text.trim() && (
@@ -786,6 +894,9 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
             preserveAspectRatio="none"
           >
             {pageAnnotations.map((ann) => {
+              const opacity = ann.opacity ?? 1;
+              const dash = ann.dashed ? '1.4 1.1' : undefined;
+
               if (ann.type === 'highlight') {
                 return (
                   <rect
@@ -795,7 +906,7 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
                     width={ann.widthRatio * 100}
                     height={ann.heightRatio * 100}
                     fill={ann.color}
-                    fillOpacity={0.35}
+                    fillOpacity={Math.min(0.6, opacity * 0.38)}
                   />
                 );
               }
@@ -821,6 +932,8 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
                     height={ann.heightRatio * 100}
                     fill="none"
                     stroke={ann.color}
+                    strokeOpacity={opacity}
+                    strokeDasharray={dash}
                     strokeWidth={Math.max(0.35, ann.strokeWidth * 0.2)}
                   />
                 );
@@ -835,6 +948,8 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
                     ry={(ann.heightRatio * 100) / 2}
                     fill="none"
                     stroke={ann.color}
+                    strokeOpacity={opacity}
+                    strokeDasharray={dash}
                     strokeWidth={Math.max(0.35, ann.strokeWidth * 0.2)}
                   />
                 );
@@ -850,19 +965,43 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
                     x2={p2.x * 100}
                     y2={p2.y * 100}
                     stroke={ann.color}
+                    strokeOpacity={opacity}
+                    strokeDasharray={dash}
                     strokeWidth={Math.max(0.35, ann.strokeWidth * 0.22)}
                     strokeLinecap="round"
                   />
                 );
               }
-              if (ann.type === 'arrow' && ann.points && ann.points.length >= 2) {
+              if (
+                (ann.type === 'arrow' || ann.type === 'doubleArrow') &&
+                ann.points &&
+                ann.points.length >= 2
+              ) {
                 const pts = renderArrowPoints(ann.points[0], ann.points[ann.points.length - 1]);
                 const sw = Math.max(0.4, ann.strokeWidth * 0.22);
                 return (
-                  <g key={ann.id} stroke={ann.color} strokeWidth={sw} strokeLinecap="round">
-                    <line x1={pts.sx} y1={pts.sy} x2={pts.ex} y2={pts.ey} />
+                  <g
+                    key={ann.id}
+                    stroke={ann.color}
+                    strokeOpacity={opacity}
+                    strokeWidth={sw}
+                    strokeLinecap="round"
+                  >
+                    <line
+                      x1={pts.sx}
+                      y1={pts.sy}
+                      x2={pts.ex}
+                      y2={pts.ey}
+                      strokeDasharray={dash}
+                    />
                     <line x1={pts.ex} y1={pts.ey} x2={pts.hx1} y2={pts.hy1} />
                     <line x1={pts.ex} y1={pts.ey} x2={pts.hx2} y2={pts.hy2} />
+                    {ann.type === 'doubleArrow' && (
+                      <>
+                        <line x1={pts.sx} y1={pts.sy} x2={pts.rx1} y2={pts.ry1} />
+                        <line x1={pts.sx} y1={pts.sy} x2={pts.rx2} y2={pts.ry2} />
+                      </>
+                    )}
                   </g>
                 );
               }
@@ -879,6 +1018,7 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
                     } ${cx + cw * 0.9},${cy + ch * 0.15}`}
                     fill="none"
                     stroke={ann.color}
+                    strokeOpacity={opacity}
                     strokeWidth={Math.max(0.45, ann.strokeWidth * 0.22)}
                     strokeLinecap="round"
                     strokeLinejoin="round"
@@ -893,6 +1033,7 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
                     points={pts}
                     fill="none"
                     stroke={ann.color}
+                    strokeOpacity={opacity}
                     strokeWidth={Math.max(0.35, ann.strokeWidth * 0.22)}
                     strokeLinecap="round"
                     strokeLinejoin="round"
@@ -937,7 +1078,9 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
 
             {dragStart &&
               dragCurrent &&
-              (activeAnnotationTool === 'line' || activeAnnotationTool === 'arrow') &&
+              (activeAnnotationTool === 'line' ||
+                activeAnnotationTool === 'arrow' ||
+                activeAnnotationTool === 'doubleArrow') &&
               (() => {
                 if (activeAnnotationTool === 'line') {
                   return (
@@ -962,6 +1105,12 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
                     <line x1={pts.sx} y1={pts.sy} x2={pts.ex} y2={pts.ey} />
                     <line x1={pts.ex} y1={pts.ey} x2={pts.hx1} y2={pts.hy1} />
                     <line x1={pts.ex} y1={pts.ey} x2={pts.hx2} y2={pts.hy2} />
+                    {activeAnnotationTool === 'doubleArrow' && (
+                      <>
+                        <line x1={pts.sx} y1={pts.sy} x2={pts.rx1} y2={pts.ry1} />
+                        <line x1={pts.sx} y1={pts.sy} x2={pts.rx2} y2={pts.ry2} />
+                      </>
+                    )}
                   </g>
                 );
               })()}
@@ -971,6 +1120,7 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
                 points={penPoints.map((p) => `${p.x * 100},${p.y * 100}`).join(' ')}
                 fill="none"
                 stroke={annotationColor}
+                strokeOpacity={annotationOpacity}
                 strokeWidth={Math.max(0.35, annotationStroke * 0.22)}
                 strokeLinecap="round"
                 strokeLinejoin="round"
@@ -1221,67 +1371,87 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
           </div>
         )}
 
-        {/* Interactive Stamps */}
+        {/* Interactive Draggable Stamps */}
         {pageAnnotations
           .filter((a) => a.type === 'stamp' && a.stampText)
-          .map((stamp) => (
-            <div
-              key={stamp.id}
-              onPointerDown={(e) => e.stopPropagation()}
-              style={{
-                left: `${stamp.xRatio * 100}%`,
-                top: `${stamp.yRatio * 100}%`,
-                width: `${stamp.widthRatio * 100}%`,
-                height: `${stamp.heightRatio * 100}%`,
-                borderColor: stamp.color,
-                color: stamp.color,
-              }}
-              className="absolute z-25 flex items-center justify-center rounded border-2 font-bold uppercase tracking-wider text-[10px] sm:text-xs bg-white/75 px-1.5 shadow-xs"
-            >
-              <span className="truncate">{stamp.stampText}</span>
-              {isPointerDrawingMode && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onDeleteAnnotation(stamp.id);
-                  }}
-                  aria-label={`Remove stamp ${stamp.stampText}`}
-                  className="absolute -top-2 -end-2 flex h-5 w-5 items-center justify-center rounded-full bg-red-600 text-white shadow"
-                >
-                  <X className="h-3 w-3" />
-                </button>
-              )}
-            </div>
-          ))}
+          .map((stamp) => {
+            const isDragging = annDrag && annDrag.id === stamp.id;
+            const x = isDragging ? annDrag.curX : stamp.xRatio;
+            const y = isDragging ? annDrag.curY : stamp.yRatio;
+            return (
+              <div
+                key={stamp.id}
+                onPointerDown={(e) => startAnnDrag(e, stamp)}
+                onPointerMove={moveAnnDrag}
+                onPointerUp={endAnnDrag}
+                style={{
+                  left: `${x * 100}%`,
+                  top: `${y * 100}%`,
+                  width: `${stamp.widthRatio * 100}%`,
+                  height: `${stamp.heightRatio * 100}%`,
+                  borderColor: stamp.color,
+                  color: stamp.color,
+                }}
+                className={`absolute z-25 flex items-center justify-center rounded border-2 font-bold uppercase tracking-wider text-[10px] sm:text-xs bg-white/80 px-1.5 shadow-xs ${
+                  isPointerDrawingMode ? 'cursor-move touch-none' : ''
+                }`}
+              >
+                <span className="truncate pointer-events-none">{stamp.stampText}</span>
+                {isPointerDrawingMode && (
+                  <button
+                    type="button"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onDeleteAnnotation(stamp.id);
+                    }}
+                    aria-label={`Remove stamp ${stamp.stampText}`}
+                    className="absolute -top-2 -end-2 flex h-5 w-5 items-center justify-center rounded-full bg-red-600 text-white shadow"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                )}
+              </div>
+            );
+          })}
 
-        {/* Sticky Notes */}
+        {/* Draggable Sticky Notes */}
         {pageAnnotations
           .filter((a) => a.type === 'note')
-          .map((note) => (
-            <div
-              key={note.id}
-              onPointerDown={(e) => e.stopPropagation()}
-              style={{left: `${note.xRatio * 100}%`, top: `${note.yRatio * 100}%`}}
-              className="absolute z-25 flex items-center gap-1 rounded-lg border border-amber-400 bg-amber-100 px-2 py-1 text-[11px] font-medium text-amber-950 shadow-sm max-w-[180px]"
-            >
-              <MessageSquare className="h-3 w-3 shrink-0" />
-              <span className="truncate">{note.noteText}</span>
-              {isPointerDrawingMode && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onDeleteAnnotation(note.id);
-                  }}
-                  aria-label="Remove note"
-                  className="ms-1 text-amber-800 hover:text-red-700"
-                >
-                  <X className="h-3 w-3" />
-                </button>
-              )}
-            </div>
-          ))}
+          .map((note) => {
+            const isDragging = annDrag && annDrag.id === note.id;
+            const x = isDragging ? annDrag.curX : note.xRatio;
+            const y = isDragging ? annDrag.curY : note.yRatio;
+            return (
+              <div
+                key={note.id}
+                onPointerDown={(e) => startAnnDrag(e, note)}
+                onPointerMove={moveAnnDrag}
+                onPointerUp={endAnnDrag}
+                style={{left: `${x * 100}%`, top: `${y * 100}%`}}
+                className={`absolute z-25 flex items-center gap-1 rounded-lg border border-amber-400 bg-amber-100 px-2 py-1 text-[11px] font-medium text-amber-950 shadow-sm max-w-[190px] ${
+                  isPointerDrawingMode ? 'cursor-move touch-none' : ''
+                }`}
+              >
+                <MessageSquare className="h-3 w-3 shrink-0" />
+                <span className="truncate pointer-events-none">{note.noteText}</span>
+                {isPointerDrawingMode && (
+                  <button
+                    type="button"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onDeleteAnnotation(note.id);
+                    }}
+                    aria-label="Remove note"
+                    className="ms-1 text-amber-800 hover:text-red-700"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                )}
+              </div>
+            );
+          })}
 
         {/* Placed Signatures (drag-to-move in Sign mode) */}
         {pageSignatures.map((sig) => {
@@ -1310,7 +1480,8 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
               />
               {sig.includeVerificationStamp && (
                 <p className="text-[8px] leading-tight text-slate-600 bg-white/85 px-1 rounded-xs truncate">
-                  {sig.signerName} · {sig.signedAtIso.slice(0, 10)}
+                  {sig.signerName}
+                  {sig.signerTitle ? ` (${sig.signerTitle})` : ''} · {sig.signedAtIso.slice(0, 10)}
                 </p>
               )}
               {mode === 'sign' && (

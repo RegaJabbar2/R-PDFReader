@@ -1,4 +1,4 @@
-import {useEffect, useState} from 'react';
+import {useEffect, useRef, useState} from 'react';
 import {Combine, FileText, ScanLine, Settings} from 'lucide-react';
 import {CombinePdfsView} from './components/CombinePdfsView';
 import {PdfEditorWorkspace} from './components/PdfEditorWorkspace';
@@ -22,7 +22,12 @@ import {
   saveStoredPdf,
   wasInitialSampleSeeded,
 } from './utils/offlineStorage';
-import {computeSha256Hex, createSampleEditablePdf, loadPdfForViewing} from './utils/pdfEngine';
+import {
+  computeSha256Hex,
+  createBlankPdfDocument,
+  createSampleEditablePdf,
+  loadPdfForViewing,
+} from './utils/pdfEngine';
 
 const APP_ICON_URL =
   '/assets/aistudio/Gemini_Generated_Image_26m46o26m46o26m4_0bee538e.jpeg';
@@ -34,6 +39,9 @@ export default function App() {
   const [savedSignatures, setSavedSignatures] = useState<SavedSignature[]>([]);
   const [isLoadingFiles, setIsLoadingFiles] = useState(true);
   const [activePdf, setActivePdf] = useState<StoredPdfFile | null>(null);
+
+  const deletedIdsRef = useRef<Set<string>>(new Set());
+  const clearEpochRef = useRef(0);
 
   const t = getTranslations(settings.language);
   const isRtl = isRtlLanguage(settings.language);
@@ -60,16 +68,18 @@ export default function App() {
       lastOpenedAt: now,
       updatedAt: now,
       isSigned: false,
+      isFavorite: false,
       sha256: sample.sha256,
     };
     await markInitialSampleSeeded();
-    await saveStoredPdf(item);
+    await saveStoredPdf(item, {isNew: true});
     setFiles((prev) => [item, ...prev.filter((f) => f.id !== item.id)]);
     return item;
   };
 
   useEffect(() => {
     let active = true;
+    const initEpoch = clearEpochRef.current;
     const init = async () => {
       try {
         const [storedPdfs, sigs, alreadySeeded] = await Promise.all([
@@ -77,11 +87,14 @@ export default function App() {
           listSavedSignatures(),
           wasInitialSampleSeeded(),
         ]);
-        if (!active) return;
+        if (!active || clearEpochRef.current !== initEpoch) return;
 
-        if (storedPdfs.length === 0 && !alreadySeeded) {
+        const cleanStored = storedPdfs.filter((f) => !deletedIdsRef.current.has(f.id));
+
+        if (cleanStored.length === 0 && !alreadySeeded) {
           await markInitialSampleSeeded();
           const sample = await createSampleEditablePdf();
+          if (!active || clearEpochRef.current !== initEpoch) return;
           const buffer = sample.bytes.slice().buffer;
           const now = Date.now();
           const sampleDoc: StoredPdfFile = {
@@ -93,12 +106,15 @@ export default function App() {
             lastOpenedAt: now,
             updatedAt: now,
             isSigned: false,
+            isFavorite: false,
             sha256: sample.sha256,
           };
-          await saveStoredPdf(sampleDoc);
-          if (active) setFiles([sampleDoc]);
+          if (!deletedIdsRef.current.has(sampleDoc.id)) {
+            await saveStoredPdf(sampleDoc, {isNew: true});
+            if (active && clearEpochRef.current === initEpoch) setFiles([sampleDoc]);
+          }
         } else {
-          setFiles(storedPdfs);
+          setFiles(cleanStored);
         }
         if (active) setSavedSignatures(sigs);
       } finally {
@@ -131,15 +147,39 @@ export default function App() {
       lastOpenedAt: now,
       updatedAt: now,
       isSigned: false,
+      isFavorite: false,
       sha256,
     };
     await markInitialSampleSeeded();
-    await saveStoredPdf(item);
+    await saveStoredPdf(item, {isNew: true});
+    setFiles((prev) => [item, ...prev]);
+    setActivePdf(item);
+  };
+
+  const handleCreateBlankPdf = async () => {
+    const blank = await createBlankPdfDocument('blank', `Document_${new Date().toISOString().slice(0, 10)}.pdf`);
+    const now = Date.now();
+    const item: StoredPdfFile = {
+      id: `pdf-blank-${now}-${Math.random().toString(36).slice(2, 6)}`,
+      name: `Document_${new Date().toISOString().slice(0, 10)}.pdf`,
+      data: blank.bytes.slice().buffer,
+      pageCount: blank.pageCount,
+      sizeBytes: blank.bytes.byteLength,
+      lastOpenedAt: now,
+      updatedAt: now,
+      isSigned: false,
+      isFavorite: false,
+      sha256: blank.sha256,
+    };
+    await markInitialSampleSeeded();
+    await saveStoredPdf(item, {isNew: true});
     setFiles((prev) => [item, ...prev]);
     setActivePdf(item);
   };
 
   const handleSelectRecentPdf = async (file: StoredPdfFile) => {
+    if (deletedIdsRef.current.has(file.id)) return;
+    const epoch = clearEpochRef.current;
     const touched: StoredPdfFile = {...file, lastOpenedAt: Date.now()};
     setFiles((prev) =>
       prev.some((f) => f.id === file.id)
@@ -149,10 +189,13 @@ export default function App() {
         : prev,
     );
     setActivePdf(touched);
-    await saveStoredPdf(touched);
+    if (clearEpochRef.current === epoch && !deletedIdsRef.current.has(file.id)) {
+      await saveStoredPdf(touched, {isNew: false});
+    }
   };
 
   const handleDeletePdf = async (id: string) => {
+    deletedIdsRef.current.add(id);
     setFiles((prev) => prev.filter((f) => f.id !== id));
     setActivePdf((curr) => (curr?.id === id ? null : curr));
     await markInitialSampleSeeded();
@@ -162,6 +205,7 @@ export default function App() {
   const handleDeleteMultiplePdfs = async (ids: string[]) => {
     if (ids.length === 0) return;
     const idSet = new Set(ids);
+    for (const id of ids) deletedIdsRef.current.add(id);
     setFiles((prev) => prev.filter((f) => !idSet.has(f.id)));
     setActivePdf((curr) => (curr && idSet.has(curr.id) ? null : curr));
     await markInitialSampleSeeded();
@@ -169,17 +213,39 @@ export default function App() {
   };
 
   const handleClearAllPdfs = async () => {
-    setFiles([]);
+    clearEpochRef.current += 1;
+    setFiles((prev) => {
+      for (const f of prev) deletedIdsRef.current.add(f.id);
+      return [];
+    });
     setActivePdf(null);
     await clearAllStoredPdfs();
   };
 
   const handleRenamePdf = async (id: string, nextName: string) => {
+    if (deletedIdsRef.current.has(id)) return;
     const target = files.find((f) => f.id === id);
     if (!target) return;
     const updated: StoredPdfFile = {...target, name: nextName, updatedAt: Date.now()};
     setFiles((prev) => prev.map((f) => (f.id === id ? updated : f)));
-    await saveStoredPdf(updated);
+    if (!deletedIdsRef.current.has(id)) {
+      await saveStoredPdf(updated, {isNew: false});
+    }
+  };
+
+  const handleToggleFavoritePdf = async (id: string) => {
+    if (deletedIdsRef.current.has(id)) return;
+    const target = files.find((f) => f.id === id);
+    if (!target) return;
+    const updated: StoredPdfFile = {
+      ...target,
+      isFavorite: !target.isFavorite,
+      updatedAt: Date.now(),
+    };
+    setFiles((prev) => prev.map((f) => (f.id === id ? updated : f)));
+    if (!deletedIdsRef.current.has(id)) {
+      await saveStoredPdf(updated, {isNew: false});
+    }
   };
 
   const handleDuplicatePdf = async (source: StoredPdfFile) => {
@@ -193,7 +259,7 @@ export default function App() {
       lastOpenedAt: now,
       updatedAt: now,
     };
-    await saveStoredPdf(copy);
+    await saveStoredPdf(copy, {isNew: true});
     setFiles((prev) => [copy, ...prev]);
   };
 
@@ -245,17 +311,19 @@ export default function App() {
       lastOpenedAt: now,
       updatedAt: now,
       isSigned: false,
+      isFavorite: false,
       sha256,
     };
     await markInitialSampleSeeded();
-    await saveStoredPdf(item);
+    await saveStoredPdf(item, {isNew: true});
     setFiles((prev) => [item, ...prev]);
     setActiveTab('files');
     setActivePdf(item);
   };
 
   const handleSaveDocumentFromEditor = async (updated: StoredPdfFile) => {
-    await saveStoredPdf(updated);
+    if (deletedIdsRef.current.has(updated.id)) return;
+    await saveStoredPdf(updated, {isNew: false});
     setFiles((prev) =>
       [updated, ...prev.filter((f) => f.id !== updated.id)].sort(
         (a, b) => b.lastOpenedAt - a.lastOpenedAt,
@@ -265,7 +333,7 @@ export default function App() {
   };
 
   const handleSaveAsDocumentFromEditor = async (newCopy: StoredPdfFile) => {
-    await saveStoredPdf(newCopy);
+    await saveStoredPdf(newCopy, {isNew: true});
     setFiles((prev) =>
       [newCopy, ...prev].sort((a, b) => b.lastOpenedAt - a.lastOpenedAt),
     );
@@ -340,7 +408,9 @@ export default function App() {
             files={files}
             isLoading={isLoadingFiles}
             onOpenLocalFile={(f) => void handleOpenLocalFile(f)}
+            onCreateBlankPdf={() => void handleCreateBlankPdf()}
             onSelectPdf={(f) => void handleSelectRecentPdf(f)}
+            onToggleFavorite={(id) => void handleToggleFavoritePdf(id)}
             onDeletePdf={(id) => void handleDeletePdf(id)}
             onDeleteMultiplePdfs={(ids) => void handleDeleteMultiplePdfs(ids)}
             onClearAllPdfs={() => void handleClearAllPdfs()}

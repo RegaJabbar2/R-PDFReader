@@ -8,6 +8,7 @@ const STORE_META = 'meta';
 const SETTINGS_KEY = 'kagaz_pdf_settings_v1';
 const SEEDED_LOCAL_KEY = 'r_pdfreader_sample_seeded_v1';
 const DELETED_IDS_LOCAL_KEY = 'r_pdfreader_deleted_ids_v1';
+const MAX_TOMBSTONES = 2000;
 
 export const DEFAULT_SETTINGS: AppSettings = {
   darkMode: false,
@@ -54,7 +55,9 @@ function readDeletedIdsLocal(): Set<string> {
     const raw = window.localStorage.getItem(DELETED_IDS_LOCAL_KEY);
     if (!raw) return new Set();
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? new Set(parsed.filter((v) => typeof v === 'string')) : new Set();
+    return Array.isArray(parsed)
+      ? new Set(parsed.filter((v): v is string => typeof v === 'string'))
+      : new Set();
   } catch {
     return new Set();
   }
@@ -62,7 +65,10 @@ function readDeletedIdsLocal(): Set<string> {
 
 function writeDeletedIdsLocal(ids: Set<string>): void {
   try {
-    window.localStorage.setItem(DELETED_IDS_LOCAL_KEY, JSON.stringify(Array.from(ids).slice(-200)));
+    window.localStorage.setItem(
+      DELETED_IDS_LOCAL_KEY,
+      JSON.stringify(Array.from(ids).slice(-MAX_TOMBSTONES)),
+    );
   } catch {
     // Ignore storage quota errors
   }
@@ -86,6 +92,38 @@ function openDatabase(): Promise<IDBDatabase> {
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
   });
+}
+
+async function readDeletedIdsCombined(db: IDBDatabase): Promise<Set<string>> {
+  const combined = readDeletedIdsLocal();
+  try {
+    const tx = db.transaction(STORE_META, 'readonly');
+    const metaIds = await new Promise<string[]>((resolve) => {
+      const req = tx.objectStore(STORE_META).get('deletedPdfIds');
+      req.onsuccess = () => {
+        const val = (req.result as {key: string; value?: unknown} | undefined)?.value;
+        resolve(Array.isArray(val) ? val.filter((v): v is string => typeof v === 'string') : []);
+      };
+      req.onerror = () => resolve([]);
+    });
+    for (const id of metaIds) combined.add(id);
+  } catch {
+    // Ignore meta read error
+  }
+  return combined;
+}
+
+function writeDeletedIdsMetaInTx(tx: IDBTransaction, ids: Set<string>): void {
+  try {
+    if (tx.objectStoreNames.contains(STORE_META)) {
+      tx.objectStore(STORE_META).put({
+        key: 'deletedPdfIds',
+        value: Array.from(ids).slice(-MAX_TOMBSTONES),
+      });
+    }
+  } catch {
+    // Ignore
+  }
 }
 
 export async function wasInitialSampleSeeded(): Promise<boolean> {
@@ -144,14 +182,18 @@ export async function markInitialSampleSeeded(): Promise<void> {
 
 export async function listStoredPdfs(): Promise<StoredPdfFile[]> {
   const db = await openDatabase();
-  const deletedSet = readDeletedIdsLocal();
+  const deletedSet = await readDeletedIdsCombined(db);
+  writeDeletedIdsLocal(deletedSet);
+
   return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_PDFS, 'readwrite');
+    const tx = db.transaction([STORE_PDFS, STORE_META], 'readwrite');
     const store = tx.objectStore(STORE_PDFS);
+    writeDeletedIdsMetaInTx(tx, deletedSet);
     const req = store.getAll();
+    let kept: StoredPdfFile[] = [];
     req.onsuccess = () => {
       const all = req.result as StoredPdfFile[];
-      const kept: StoredPdfFile[] = [];
+      kept = [];
       for (const item of all) {
         if (deletedSet.has(item.id)) {
           store.delete(item.id);
@@ -160,17 +202,27 @@ export async function listStoredPdfs(): Promise<StoredPdfFile[]> {
         }
       }
       kept.sort((a, b) => b.lastOpenedAt - a.lastOpenedAt);
-      resolve(kept);
     };
     req.onerror = () => reject(req.error);
-    tx.oncomplete = () => db.close();
-    tx.onerror = () => db.close();
+    tx.oncomplete = () => {
+      db.close();
+      resolve(kept);
+    };
+    tx.onerror = () => {
+      db.close();
+      reject(tx.error);
+    };
   });
 }
 
 export async function getStoredPdf(id: string): Promise<StoredPdfFile | undefined> {
   if (readDeletedIdsLocal().has(id)) return undefined;
   const db = await openDatabase();
+  const deletedSet = await readDeletedIdsCombined(db);
+  if (deletedSet.has(id)) {
+    db.close();
+    return undefined;
+  }
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_PDFS, 'readonly');
     const req = tx.objectStore(STORE_PDFS).get(id);
@@ -181,19 +233,33 @@ export async function getStoredPdf(id: string): Promise<StoredPdfFile | undefine
   });
 }
 
-export async function saveStoredPdf(file: StoredPdfFile): Promise<void> {
-  const deletedSet = readDeletedIdsLocal();
-  if (deletedSet.has(file.id)) {
+export async function saveStoredPdf(
+  file: StoredPdfFile,
+  options?: {isNew?: boolean},
+): Promise<boolean> {
+  const db = await openDatabase();
+  const deletedSet = await readDeletedIdsCombined(db);
+
+  // Critical guard: never let an in-flight update/touch resurrect a deleted PDF
+  if (deletedSet.has(file.id) && !options?.isNew) {
+    db.close();
+    return false;
+  }
+
+  if (options?.isNew && deletedSet.has(file.id)) {
     deletedSet.delete(file.id);
     writeDeletedIdsLocal(deletedSet);
   }
-  const db = await openDatabase();
+
   return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_PDFS, 'readwrite');
+    const tx = db.transaction([STORE_PDFS, STORE_META], 'readwrite');
+    if (options?.isNew) {
+      writeDeletedIdsMetaInTx(tx, deletedSet);
+    }
     tx.objectStore(STORE_PDFS).put(file);
     tx.oncomplete = () => {
       db.close();
-      resolve();
+      resolve(true);
     };
     tx.onerror = () => {
       db.close();
@@ -203,15 +269,16 @@ export async function saveStoredPdf(file: StoredPdfFile): Promise<void> {
 }
 
 export async function deleteStoredPdf(id: string): Promise<void> {
-  const deletedSet = readDeletedIdsLocal();
+  const db = await openDatabase();
+  const deletedSet = await readDeletedIdsCombined(db);
   deletedSet.add(id);
   writeDeletedIdsLocal(deletedSet);
 
-  const db = await openDatabase();
   return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_PDFS, 'readwrite');
-    const store = tx.objectStore(STORE_PDFS);
-    store.delete(id);
+    const tx = db.transaction([STORE_PDFS, STORE_META], 'readwrite');
+    tx.objectStore(STORE_META).put({key: 'initialSampleSeeded', value: true});
+    writeDeletedIdsMetaInTx(tx, deletedSet);
+    tx.objectStore(STORE_PDFS).delete(id);
     tx.oncomplete = () => {
       db.close();
       resolve();
@@ -225,13 +292,15 @@ export async function deleteStoredPdf(id: string): Promise<void> {
 
 export async function deleteStoredPdfs(ids: string[]): Promise<void> {
   if (ids.length === 0) return;
-  const deletedSet = readDeletedIdsLocal();
+  const db = await openDatabase();
+  const deletedSet = await readDeletedIdsCombined(db);
   for (const id of ids) deletedSet.add(id);
   writeDeletedIdsLocal(deletedSet);
 
-  const db = await openDatabase();
   return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_PDFS, 'readwrite');
+    const tx = db.transaction([STORE_PDFS, STORE_META], 'readwrite');
+    tx.objectStore(STORE_META).put({key: 'initialSampleSeeded', value: true});
+    writeDeletedIdsMetaInTx(tx, deletedSet);
     const store = tx.objectStore(STORE_PDFS);
     for (const id of ids) {
       store.delete(id);
@@ -248,18 +317,24 @@ export async function deleteStoredPdfs(ids: string[]): Promise<void> {
 }
 
 export async function clearAllStoredPdfs(): Promise<void> {
-  await markInitialSampleSeeded();
+  try {
+    window.localStorage.setItem(SEEDED_LOCAL_KEY, '1');
+  } catch {
+    // ignore
+  }
   const db = await openDatabase();
+  const deletedSet = await readDeletedIdsCombined(db);
   return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_PDFS, 'readwrite');
+    const tx = db.transaction([STORE_PDFS, STORE_META], 'readwrite');
     const store = tx.objectStore(STORE_PDFS);
+    tx.objectStore(STORE_META).put({key: 'initialSampleSeeded', value: true});
     const keyReq = store.getAllKeys();
     keyReq.onsuccess = () => {
-      const deletedSet = readDeletedIdsLocal();
       for (const k of keyReq.result) {
         if (typeof k === 'string') deletedSet.add(k);
       }
       writeDeletedIdsLocal(deletedSet);
+      writeDeletedIdsMetaInTx(tx, deletedSet);
       store.clear();
     };
     tx.oncomplete = () => {
@@ -337,4 +412,3 @@ export async function clearAllSignatures(): Promise<void> {
     };
   });
 }
-

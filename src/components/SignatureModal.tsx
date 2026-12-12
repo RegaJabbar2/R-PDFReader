@@ -1,5 +1,5 @@
 import React, {useEffect, useRef, useState} from 'react';
-import {Check, Eraser, Lock, PenTool, Trash2, Type, X} from 'lucide-react';
+import {Check, Eraser, ImagePlus, Lock, PenTool, Trash2, Type, X} from 'lucide-react';
 import type {TranslationStrings} from '../i18n/translations';
 import type {SavedSignature} from '../types/pdf';
 import {hashPinSync} from '../utils/pdfGeometry';
@@ -17,6 +17,8 @@ interface SignatureModalProps {
   onConfirmSignature: (payload: {
     dataUrl: string;
     signerName: string;
+    signerTitle?: string;
+    widthRatio: number;
     includeVerificationStamp: boolean;
     saveForReuse: boolean;
   }) => void;
@@ -37,16 +39,20 @@ export const SignatureModal: React.FC<SignatureModalProps> = ({
   const [pinEntry, setPinEntry] = useState('');
   const [pinError, setPinError] = useState(false);
 
-  const [tab, setTab] = useState<'draw' | 'type' | 'saved'>('draw');
+  const [tab, setTab] = useState<'draw' | 'type' | 'upload' | 'saved'>('draw');
   const [inkColor, setInkColor] = useState('#111827');
   const [penWidth, setPenWidth] = useState<number>(4.2);
   const [signerName, setSignerName] = useState(defaultSignerName);
+  const [signerTitle, setSignerTitle] = useState('');
+  const [signatureWidthPct, setSignatureWidthPct] = useState(28);
   const [typedSignature, setTypedSignature] = useState('');
+  const [uploadedDataUrl, setUploadedDataUrl] = useState<string | null>(null);
   const [includeStamp, setIncludeStamp] = useState(true);
   const [saveForReuse, setSaveForReuse] = useState(true);
   const [hasDrawn, setHasDrawn] = useState(false);
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const uploadInputRef = useRef<HTMLInputElement>(null);
   const isDrawingRef = useRef(false);
   const lastPointRef = useRef<{x: number; y: number} | null>(null);
 
@@ -128,6 +134,30 @@ export const SignatureModal: React.FC<SignatureModalProps> = ({
     setHasDrawn(false);
   };
 
+  const handleUploadImage = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result !== 'string') return;
+      const img = new Image();
+      img.onload = () => {
+        const canvas = document.createElement('canvas');
+        const maxW = 560;
+        const scale = Math.min(1, maxW / img.width);
+        canvas.width = Math.max(1, Math.round(img.width * scale));
+        canvas.height = Math.max(1, Math.round(img.height * scale));
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        setUploadedDataUrl(canvas.toDataURL('image/png'));
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  };
+
   const renderTypedSignatureDataUrl = (): string => {
     const canvas = document.createElement('canvas');
     canvas.width = 560;
@@ -142,13 +172,18 @@ export const SignatureModal: React.FC<SignatureModalProps> = ({
     return canvas.toDataURL('image/png');
   };
 
-  const handleConfirmDrawOrType = () => {
+  const handleConfirm = () => {
     const cleanName = signerName.trim() || typedSignature.trim() || 'Verified User';
+    const cleanTitle = signerTitle.trim() || undefined;
+    const widthRatio = signatureWidthPct / 100;
+
     if (tab === 'draw') {
       if (!canvasRef.current || !hasDrawn) return;
       onConfirmSignature({
         dataUrl: canvasRef.current.toDataURL('image/png'),
         signerName: cleanName,
+        signerTitle: cleanTitle,
+        widthRatio,
         includeVerificationStamp: includeStamp,
         saveForReuse,
       });
@@ -157,6 +192,18 @@ export const SignatureModal: React.FC<SignatureModalProps> = ({
       onConfirmSignature({
         dataUrl: renderTypedSignatureDataUrl(),
         signerName: cleanName,
+        signerTitle: cleanTitle,
+        widthRatio,
+        includeVerificationStamp: includeStamp,
+        saveForReuse,
+      });
+    } else if (tab === 'upload') {
+      if (!uploadedDataUrl) return;
+      onConfirmSignature({
+        dataUrl: uploadedDataUrl,
+        signerName: cleanName,
+        signerTitle: cleanTitle,
+        widthRatio,
         includeVerificationStamp: includeStamp,
         saveForReuse,
       });
@@ -166,6 +213,11 @@ export const SignatureModal: React.FC<SignatureModalProps> = ({
   const colors = ['#111827', '#1d4ed8', '#b91c1c'];
   const widths = [2.4, 4.2, 7.2];
 
+  const canConfirm =
+    (tab === 'draw' && hasDrawn) ||
+    (tab === 'type' && Boolean(typedSignature.trim())) ||
+    (tab === 'upload' && Boolean(uploadedDataUrl));
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 p-0 sm:p-4 backdrop-blur-sm"
@@ -173,6 +225,16 @@ export const SignatureModal: React.FC<SignatureModalProps> = ({
       aria-modal="true"
       aria-label={t.signDocumentTitle}
     >
+      <input
+        ref={uploadInputRef}
+        type="file"
+        accept="image/png,image/jpeg,image/webp"
+        onChange={handleUploadImage}
+        tabIndex={-1}
+        aria-hidden="true"
+        className="sr-only"
+      />
+
       <div className="w-full max-w-lg rounded-t-3xl sm:rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-2xl max-h-[90vh] overflow-y-auto">
         <div className="flex items-center justify-between gap-3 pb-3 border-b border-slate-200 dark:border-slate-800">
           <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
@@ -222,12 +284,12 @@ export const SignatureModal: React.FC<SignatureModalProps> = ({
           </form>
         ) : (
           <div className="mt-4 space-y-4">
-            {/* Tabs: Draw | Type | Saved */}
-            <div className="grid grid-cols-3 gap-1 rounded-xl bg-slate-100 dark:bg-slate-800 p-1">
+            {/* Tabs: Draw | Type | Image | Saved */}
+            <div className="grid grid-cols-4 gap-1 rounded-xl bg-slate-100 dark:bg-slate-800 p-1">
               <button
                 type="button"
                 onClick={() => setTab('draw')}
-                className={`min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                className={`min-h-[40px] inline-flex items-center justify-center gap-1 rounded-lg text-xs font-semibold transition-colors ${
                   tab === 'draw'
                     ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
                     : 'text-slate-600 dark:text-slate-400'
@@ -239,7 +301,7 @@ export const SignatureModal: React.FC<SignatureModalProps> = ({
               <button
                 type="button"
                 onClick={() => setTab('type')}
-                className={`min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                className={`min-h-[40px] inline-flex items-center justify-center gap-1 rounded-lg text-xs font-semibold transition-colors ${
                   tab === 'type'
                     ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
                     : 'text-slate-600 dark:text-slate-400'
@@ -250,8 +312,20 @@ export const SignatureModal: React.FC<SignatureModalProps> = ({
               </button>
               <button
                 type="button"
+                onClick={() => setTab('upload')}
+                className={`min-h-[40px] inline-flex items-center justify-center gap-1 rounded-lg text-xs font-semibold transition-colors ${
+                  tab === 'upload'
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
+                    : 'text-slate-600 dark:text-slate-400'
+                }`}
+              >
+                <ImagePlus className="h-3.5 w-3.5" />
+                <span>{t.uploadSignature}</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => setTab('saved')}
-                className={`min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                className={`min-h-[40px] inline-flex items-center justify-center gap-1 rounded-lg text-xs font-semibold transition-colors ${
                   tab === 'saved'
                     ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
                     : 'text-slate-600 dark:text-slate-400'
@@ -264,17 +338,31 @@ export const SignatureModal: React.FC<SignatureModalProps> = ({
               </button>
             </div>
 
-            <div>
-              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
-                {t.signerName}
-              </label>
-              <input
-                type="text"
-                value={signerName}
-                onChange={(e) => setSignerName(e.target.value)}
-                placeholder={t.signerNamePlaceholder}
-                className="min-h-[44px] w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 text-sm text-slate-900 dark:text-slate-100"
-              />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                  {t.signerName}
+                </label>
+                <input
+                  type="text"
+                  value={signerName}
+                  onChange={(e) => setSignerName(e.target.value)}
+                  placeholder={t.signerNamePlaceholder}
+                  className="min-h-[42px] w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 text-sm text-slate-900 dark:text-slate-100"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                  {t.signerRoleLabel}
+                </label>
+                <input
+                  type="text"
+                  value={signerTitle}
+                  onChange={(e) => setSignerTitle(e.target.value)}
+                  placeholder={t.signerRolePlaceholder}
+                  className="min-h-[42px] w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 text-sm text-slate-900 dark:text-slate-100"
+                />
+              </div>
             </div>
 
             {tab === 'draw' && (
@@ -337,13 +425,13 @@ export const SignatureModal: React.FC<SignatureModalProps> = ({
                   <canvas
                     ref={canvasRef}
                     width={520}
-                    height={190}
+                    height={180}
                     data-testid="signature-draw-canvas"
                     onPointerDown={handlePointerDown}
                     onPointerMove={handlePointerMove}
                     onPointerUp={handlePointerUp}
                     onPointerCancel={handlePointerUp}
-                    className="h-44 w-full touch-none cursor-crosshair block"
+                    className="h-40 w-full touch-none cursor-crosshair block"
                   />
                 </div>
               </div>
@@ -369,6 +457,28 @@ export const SignatureModal: React.FC<SignatureModalProps> = ({
               </div>
             )}
 
+            {tab === 'upload' && (
+              <div className="space-y-3">
+                <button
+                  type="button"
+                  onClick={() => uploadInputRef.current?.click()}
+                  className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-4 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-900"
+                >
+                  <ImagePlus className="h-4 w-4 accent-text" />
+                  <span>{t.chooseSignatureImage}</span>
+                </button>
+                {uploadedDataUrl && (
+                  <div className="flex items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 bg-white p-4">
+                    <img
+                      src={uploadedDataUrl}
+                      alt="Uploaded signature preview"
+                      className="max-h-28 object-contain"
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+
             {tab === 'saved' && (
               <div className="space-y-2 max-h-56 overflow-y-auto">
                 {savedSignatures.length === 0 ? (
@@ -387,6 +497,8 @@ export const SignatureModal: React.FC<SignatureModalProps> = ({
                           onConfirmSignature({
                             dataUrl: sig.dataUrl,
                             signerName: signerName.trim() || sig.label,
+                            signerTitle: signerTitle.trim() || undefined,
+                            widthRatio: signatureWidthPct / 100,
                             includeVerificationStamp: includeStamp,
                             saveForReuse: false,
                           })
@@ -416,6 +528,26 @@ export const SignatureModal: React.FC<SignatureModalProps> = ({
               </div>
             )}
 
+            {/* Signature Size Slider */}
+            <div className="flex items-center gap-3 pt-1">
+              <span className="text-xs font-medium text-slate-600 dark:text-slate-400 shrink-0">
+                {t.signatureSizeLabel}
+              </span>
+              <input
+                type="range"
+                min={18}
+                max={44}
+                step={2}
+                value={signatureWidthPct}
+                onChange={(e) => setSignatureWidthPct(Number(e.target.value))}
+                aria-label={t.signatureSizeLabel}
+                className="flex-1 accent-[var(--accent-primary)]"
+              />
+              <span className="text-xs tabular-nums font-medium text-slate-700 dark:text-slate-300 w-10 text-end">
+                {signatureWidthPct}%
+              </span>
+            </div>
+
             <div className="space-y-2 pt-1">
               <label className="flex items-center gap-2.5 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
                 <input
@@ -442,8 +574,8 @@ export const SignatureModal: React.FC<SignatureModalProps> = ({
             {tab !== 'saved' && (
               <button
                 type="button"
-                disabled={tab === 'draw' ? !hasDrawn : !typedSignature.trim()}
-                onClick={handleConfirmDrawOrType}
+                disabled={!canConfirm}
+                onClick={handleConfirm}
                 className="w-full min-h-[48px] rounded-xl accent-bg px-4 py-3 text-sm font-semibold text-white disabled:opacity-40 transition-opacity"
               >
                 {t.placeSignature}

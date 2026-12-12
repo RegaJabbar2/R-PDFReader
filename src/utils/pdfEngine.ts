@@ -3,6 +3,7 @@ import pdfWorkerRaw from 'pdfjs-dist/build/pdf.worker.min.mjs?raw';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import {degrees, PDFDocument, rgb, StandardFonts} from 'pdf-lib';
 import type {
+  BlankPageTemplate,
   ExtractedTextItem,
   PageOperationState,
   PdfAnnotation,
@@ -10,6 +11,7 @@ import type {
   PlacedSignature,
   ScanFilter,
   ScannedPage,
+  ScanPaperSize,
   TextAlign,
   TextEditOverlay,
   TextFontFamily,
@@ -17,7 +19,12 @@ import type {
 } from '../types/pdf';
 import {calculatePdfLineBaselineY} from './pdfGeometry';
 
-if (typeof window !== 'undefined' && typeof Blob !== 'undefined' && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+if (
+  typeof window !== 'undefined' &&
+  typeof Blob !== 'undefined' &&
+  typeof URL !== 'undefined' &&
+  typeof URL.createObjectURL === 'function'
+) {
   const workerBlob = new Blob([pdfWorkerRaw], {type: 'text/javascript'});
   pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(workerBlob);
 } else {
@@ -192,6 +199,26 @@ export async function renderPdfPage(
   return {cssWidth, cssHeight};
 }
 
+export async function renderPdfBytesPageToPngBlob(
+  pdfBytes: Uint8Array,
+  pageNumber1Based: number,
+): Promise<Blob | null> {
+  const task = pdfjsLib.getDocument({data: pdfBytes.slice(0)});
+  const proxy = await task.promise;
+  const clampedPage = Math.max(1, Math.min(proxy.numPages, pageNumber1Based));
+  const page = await proxy.getPage(clampedPage);
+  const viewport = page.getViewport({scale: 2.2});
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.floor(viewport.width));
+  canvas.height = Math.max(1, Math.floor(viewport.height));
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  await page.render({canvas, canvasContext: ctx, viewport}).promise;
+  return new Promise((resolve) => canvas.toBlob((blob) => resolve(blob), 'image/png'));
+}
+
 function hexToRgbTuple(hex: string): {r: number; g: number; b: number} {
   const clean = hex.replace('#', '');
   const full =
@@ -267,7 +294,10 @@ function renderUnicodeTextToPngBytes(params: {
 
   const lineHeightPx = fontSizePt * 1.2 * scale;
   const widthPx = Math.max(24, Math.ceil(maxLineWidthPx));
-  const heightPx = Math.max(Math.ceil(lineHeightPx * lines.length), Math.ceil(fontSizePt * 1.2 * scale));
+  const heightPx = Math.max(
+    Math.ceil(lineHeightPx * lines.length),
+    Math.ceil(fontSizePt * 1.2 * scale),
+  );
   canvas.width = widthPx;
   canvas.height = heightPx;
 
@@ -329,6 +359,73 @@ function dataUrlToBytes(dataUrl: string): Uint8Array {
   return bytes;
 }
 
+function drawBlankPageTemplateOnPdfPage(
+  page: ReturnType<PDFDocument['addPage']>,
+  template: BlankPageTemplate | undefined,
+): void {
+  const {width, height} = page.getSize();
+  // Always draw a crisp white page background so pdf-lib writes a valid /Contents stream
+  page.drawRectangle({
+    x: 0,
+    y: 0,
+    width,
+    height,
+    color: rgb(1, 1, 1),
+  });
+  if (!template || template === 'blank') return;
+  const lineColor = rgb(0.84, 0.88, 0.94);
+
+  if (template === 'lined') {
+    const step = 28;
+    for (let y = height - 60; y >= 48; y -= step) {
+      page.drawLine({
+        start: {x: 42, y},
+        end: {x: width - 42, y},
+        thickness: 0.7,
+        color: lineColor,
+      });
+    }
+    page.drawLine({
+      start: {x: 68, y: 40},
+      end: {x: 68, y: height - 40},
+      thickness: 0.8,
+      color: rgb(0.92, 0.65, 0.65),
+    });
+  } else if (template === 'grid') {
+    const step = 24;
+    for (let x = 24; x < width; x += step) {
+      page.drawLine({
+        start: {x, y: 24},
+        end: {x, y: height - 24},
+        thickness: 0.5,
+        color: lineColor,
+      });
+    }
+    for (let y = 24; y < height; y += step) {
+      page.drawLine({
+        start: {x: 24, y},
+        end: {x: width - 24, y},
+        thickness: 0.5,
+        color: lineColor,
+      });
+    }
+  }
+}
+
+export async function createBlankPdfDocument(
+  template: BlankPageTemplate = 'blank',
+  title = 'New_Document.pdf',
+): Promise<{bytes: Uint8Array; sha256: string; pageCount: number}> {
+  const doc = await PDFDocument.create();
+  const page = doc.addPage([595.28, 841.89]);
+  drawBlankPageTemplateOnPdfPage(page, template);
+  doc.setTitle(title);
+  doc.setProducer('R-PDFReader v0.2.0');
+  const bytes = await doc.save();
+  const sha256 = await computeSha256Hex(bytes);
+  return {bytes, sha256, pageCount: 1};
+}
+
 export async function savePdfWithEdits(params: {
   originalBytes: ArrayBuffer;
   textEdits: TextEditOverlay[];
@@ -337,6 +434,7 @@ export async function savePdfWithEdits(params: {
   pageOps: PageOperationState;
   watermark?: WatermarkConfig | null;
   metadata?: Partial<PdfMetadataInfo>;
+  addPageNumbers?: boolean;
   title?: string;
 }): Promise<{bytes: Uint8Array; sha256: string; pageCount: number}> {
   const srcDoc = await PDFDocument.load(params.originalBytes.slice(0));
@@ -376,13 +474,15 @@ export async function savePdfWithEdits(params: {
     return fontRegular;
   };
 
-  // Build ordered pages (applying reorder, blank insertion, deletion, and rotation)
+  // Build ordered pages (applying reorder, blank/lined/grid insertion, deletion, and rotation)
   const indexToOutputPagePos = new Map<number, number>();
   for (let outPos = 0; outPos < params.pageOps.pageOrder.length; outPos++) {
     const origIdx = params.pageOps.pageOrder[outPos];
     let page;
     if (origIdx === -1) {
       page = outDoc.addPage([595.28, 841.89]);
+      drawBlankPageTemplateOnPdfPage(page, params.pageOps.pageTemplates?.[outPos]);
+      indexToOutputPagePos.set(outPos, outPos);
     } else if (origIdx >= 0 && origIdx < srcDoc.getPageCount()) {
       const [copied] = await outDoc.copyPages(srcDoc, [origIdx]);
       page = outDoc.addPage(copied);
@@ -406,7 +506,7 @@ export async function savePdfWithEdits(params: {
     return outPages[0];
   };
 
-  // 1. Apply Text Edits (mask original coordinates first, then draw at current moved coordinates)
+  // 1. Apply Text Edits
   for (const edit of params.textEdits) {
     const page = resolveOutPage(edit.pageIndex);
     if (!page) continue;
@@ -463,7 +563,13 @@ export async function savePdfWithEdits(params: {
             : align === 'right'
             ? x + Math.max(0, boxW - lineWidth)
             : x;
-        const baselineY = calculatePdfLineBaselineY(height, edit.yRatio, edit.fontSizePt, lineIdx, 1.2);
+        const baselineY = calculatePdfLineBaselineY(
+          height,
+          edit.yRatio,
+          edit.fontSizePt,
+          lineIdx,
+          1.2,
+        );
         page.drawText(line, {
           x: lineX,
           y: baselineY,
@@ -507,12 +613,14 @@ export async function savePdfWithEdits(params: {
     }
   }
 
-  // 2. Apply Annotations (including arrow, checkmark, stamp)
+  // 2. Apply Annotations (arrow, doubleArrow, dashed strokes, opacity, checkmark, stamp, note)
   for (const ann of params.annotations) {
     const page = resolveOutPage(ann.pageIndex);
     if (!page) continue;
     const {width, height} = page.getSize();
     const {r, g, b} = hexToRgbTuple(ann.color);
+    const annOpacity = Math.max(0.15, Math.min(1, ann.opacity ?? 1));
+    const dashArray = ann.dashed ? [6, 4] : undefined;
 
     if (ann.type === 'highlight') {
       page.drawRectangle({
@@ -521,7 +629,7 @@ export async function savePdfWithEdits(params: {
         width: ann.widthRatio * width,
         height: ann.heightRatio * height,
         color: rgb(r, g, b),
-        opacity: 0.32,
+        opacity: Math.min(0.6, ann.opacity ?? 0.34),
       });
     } else if (ann.type === 'whiteout') {
       page.drawRectangle({
@@ -539,6 +647,8 @@ export async function savePdfWithEdits(params: {
         height: ann.heightRatio * height,
         borderColor: rgb(r, g, b),
         borderWidth: Math.max(1.5, ann.strokeWidth),
+        borderOpacity: annOpacity,
+        borderDashArray: dashArray,
       });
     } else if (ann.type === 'circle') {
       const cx = (ann.xRatio + ann.widthRatio / 2) * width;
@@ -550,6 +660,7 @@ export async function savePdfWithEdits(params: {
         yScale: Math.max(4, (ann.heightRatio * height) / 2),
         borderColor: rgb(r, g, b),
         borderWidth: Math.max(1.5, ann.strokeWidth),
+        borderOpacity: annOpacity,
       });
     } else if (ann.type === 'line' && ann.points && ann.points.length >= 2) {
       const p1 = ann.points[0];
@@ -559,8 +670,14 @@ export async function savePdfWithEdits(params: {
         end: {x: p2.x * width, y: height - p2.y * height},
         thickness: Math.max(1.5, ann.strokeWidth),
         color: rgb(r, g, b),
+        opacity: annOpacity,
+        dashArray,
       });
-    } else if (ann.type === 'arrow' && ann.points && ann.points.length >= 2) {
+    } else if (
+      (ann.type === 'arrow' || ann.type === 'doubleArrow') &&
+      ann.points &&
+      ann.points.length >= 2
+    ) {
       const p1 = ann.points[0];
       const p2 = ann.points[ann.points.length - 1];
       const sx = p1.x * width;
@@ -573,6 +690,8 @@ export async function savePdfWithEdits(params: {
         end: {x: ex, y: ey},
         thickness: thick,
         color: rgb(r, g, b),
+        opacity: annOpacity,
+        dashArray,
       });
       const angle = Math.atan2(ey - sy, ex - sx);
       const headLen = Math.max(10, thick * 3.5);
@@ -583,13 +702,34 @@ export async function savePdfWithEdits(params: {
         end: {x: ex + Math.cos(a1) * headLen, y: ey + Math.sin(a1) * headLen},
         thickness: thick,
         color: rgb(r, g, b),
+        opacity: annOpacity,
       });
       page.drawLine({
         start: {x: ex, y: ey},
         end: {x: ex + Math.cos(a2) * headLen, y: ey + Math.sin(a2) * headLen},
         thickness: thick,
         color: rgb(r, g, b),
+        opacity: annOpacity,
       });
+      if (ann.type === 'doubleArrow') {
+        const revAngle = angle + Math.PI;
+        const r1 = revAngle + Math.PI * 0.82;
+        const r2 = revAngle - Math.PI * 0.82;
+        page.drawLine({
+          start: {x: sx, y: sy},
+          end: {x: sx + Math.cos(r1) * headLen, y: sy + Math.sin(r1) * headLen},
+          thickness: thick,
+          color: rgb(r, g, b),
+          opacity: annOpacity,
+        });
+        page.drawLine({
+          start: {x: sx, y: sy},
+          end: {x: sx + Math.cos(r2) * headLen, y: sy + Math.sin(r2) * headLen},
+          thickness: thick,
+          color: rgb(r, g, b),
+          opacity: annOpacity,
+        });
+      }
     } else if (ann.type === 'pen' && ann.points && ann.points.length > 1) {
       for (let i = 1; i < ann.points.length; i++) {
         const prev = ann.points[i - 1];
@@ -599,6 +739,7 @@ export async function savePdfWithEdits(params: {
           end: {x: curr.x * width, y: height - curr.y * height},
           thickness: Math.max(1.5, ann.strokeWidth),
           color: rgb(r, g, b),
+          opacity: annOpacity,
         });
       }
     } else if (ann.type === 'checkmark') {
@@ -612,12 +753,14 @@ export async function savePdfWithEdits(params: {
         end: {x: cx + cw * 0.42, y: cy + ch * 0.16},
         thickness: thick,
         color: rgb(r, g, b),
+        opacity: annOpacity,
       });
       page.drawLine({
         start: {x: cx + cw * 0.42, y: cy + ch * 0.16},
         end: {x: cx + cw * 0.9, y: cy + ch * 0.85},
         thickness: thick,
         color: rgb(r, g, b),
+        opacity: annOpacity,
       });
     } else if (ann.type === 'stamp' && ann.stampText) {
       const sx = ann.xRatio * width;
@@ -650,14 +793,14 @@ export async function savePdfWithEdits(params: {
       page.drawRectangle({
         x: nx,
         y: ny,
-        width: 140,
+        width: 150,
         height: 24,
         color: rgb(0.99, 0.94, 0.68),
         borderColor: rgb(0.85, 0.65, 0.12),
         borderWidth: 1,
       });
       const safeNote = isWinAnsiSafe(ann.noteText)
-        ? ann.noteText.slice(0, 26)
+        ? ann.noteText.slice(0, 28)
         : 'Note attached';
       page.drawText(safeNote, {
         x: nx + 6,
@@ -669,23 +812,30 @@ export async function savePdfWithEdits(params: {
     }
   }
 
-  // 3. Apply Signatures & Verification Stamp
+  // 3. Apply Signatures & Verification Stamp (with optional Signer Title)
   for (const sig of params.signatures) {
     const page = resolveOutPage(sig.pageIndex);
     if (!page) continue;
     const {width, height} = page.getSize();
     const imgBytes = dataUrlToBytes(sig.dataUrl);
     if (imgBytes.length > 0) {
-      const png = await outDoc.embedPng(imgBytes);
+      const isJpg = sig.dataUrl.startsWith('data:image/jpeg') || sig.dataUrl.startsWith('data:image/jpg');
+      const img = isJpg ? await outDoc.embedJpg(imgBytes) : await outDoc.embedPng(imgBytes);
       const sigW = sig.widthRatio * width;
       const sigH = sig.heightRatio * height;
       const sx = sig.xRatio * width;
       const sy = height - sig.yRatio * height - sigH;
-      page.drawImage(png, {x: sx, y: sy, width: sigW, height: sigH});
+      page.drawImage(img, {x: sx, y: sy, width: sigW, height: sigH});
 
       if (sig.includeVerificationStamp) {
         const safeSigner = isWinAnsiSafe(sig.signerName) ? sig.signerName : 'Verified Signer';
-        const stampText = `Signed by ${safeSigner} | ${sig.signedAtIso.slice(0, 16).replace('T', ' ')}`;
+        const rolePart =
+          sig.signerTitle && isWinAnsiSafe(sig.signerTitle) && sig.signerTitle.trim()
+            ? ` (${sig.signerTitle.trim()})`
+            : '';
+        const stampText = `Signed by ${safeSigner}${rolePart} | ${sig.signedAtIso
+          .slice(0, 16)
+          .replace('T', ' ')}`;
         page.drawText(stampText, {
           x: sx,
           y: Math.max(8, sy - 10),
@@ -739,6 +889,23 @@ export async function savePdfWithEdits(params: {
     }
   }
 
+  // 5. Optional Page Numbering Footer
+  if (params.addPageNumbers && outPages.length > 0) {
+    const total = outPages.length;
+    outPages.forEach((p, idx) => {
+      const {width} = p.getSize();
+      const label = `${idx + 1} / ${total}`;
+      const tw = fontRegular.widthOfTextAtSize(label, 9);
+      p.drawText(label, {
+        x: (width - tw) / 2,
+        y: 14,
+        size: 9,
+        font: fontRegular,
+        color: rgb(0.4, 0.44, 0.5),
+      });
+    });
+  }
+
   const finalTitle = params.metadata?.title?.trim() || params.title;
   if (finalTitle) outDoc.setTitle(finalTitle);
   if (params.metadata?.subject?.trim()) outDoc.setSubject(params.metadata.subject.trim());
@@ -750,7 +917,7 @@ export async function savePdfWithEdits(params: {
         .filter(Boolean),
     );
   }
-  outDoc.setProducer('R-PDFReader v0.1.0');
+  outDoc.setProducer('R-PDFReader v0.2.0');
   if (params.metadata?.author?.trim()) {
     outDoc.setAuthor(params.metadata.author.trim());
   } else if (params.signatures.length > 0) {
@@ -780,6 +947,7 @@ export async function extractPagesToPdf(
     let page;
     if (origIdx === -1) {
       page = outDoc.addPage([595.28, 841.89]);
+      drawBlankPageTemplateOnPdfPage(page, pageOps.pageTemplates?.[pos]);
     } else if (origIdx >= 0 && origIdx < srcDoc.getPageCount()) {
       const [copied] = await outDoc.copyPages(srcDoc, [origIdx]);
       page = outDoc.addPage(copied);
@@ -792,7 +960,7 @@ export async function extractPagesToPdf(
     }
   }
   outDoc.setTitle(title);
-  outDoc.setProducer('R-PDFReader v0.1.0');
+  outDoc.setProducer('R-PDFReader v0.2.0');
   const bytes = await outDoc.save();
   const sha256 = await computeSha256Hex(bytes);
   return {bytes, sha256, pageCount: outDoc.getPageCount()};
@@ -822,7 +990,7 @@ export async function createSampleEditablePdf(): Promise<{
     font: fontBold,
     color: rgb(0.11, 0.16, 0.35),
   });
-  page1.drawText('Document Reference: KGP-2026-014', {
+  page1.drawText('Document Reference: KGP-2026-020', {
     x: 62,
     y: 716,
     size: 11,
@@ -843,7 +1011,7 @@ export async function createSampleEditablePdf(): Promise<{
     font: fontRegular,
     color: rgb(0.12, 0.14, 0.18),
   });
-  page1.drawText('Effective Date: December 11, 2026', {
+  page1.drawText('Effective Date: December 12, 2026', {
     x: 62,
     y: 638,
     size: 12,
@@ -915,6 +1083,7 @@ export async function createSampleEditablePdf(): Promise<{
   });
 
   doc.setTitle('Sample_Service_Agreement.pdf');
+  doc.setProducer('R-PDFReader v0.2.0');
   const bytes = await doc.save();
   const sha256 = await computeSha256Hex(bytes);
   return {bytes, sha256, pageCount: 2};
@@ -937,19 +1106,76 @@ export async function mergeAnotherPdf(
 export async function combineMultiplePdfs(
   sources: Array<{name: string; bytes: ArrayBuffer; pageIndices?: number[]}>,
   outputTitle: string,
-  options?: {addPageNumbers?: boolean},
+  options?: {
+    addPageNumbers?: boolean;
+    normalizeToA4?: boolean;
+    interleave?: boolean;
+  },
 ): Promise<{bytes: Uint8Array; pageCount: number; sha256: string}> {
   const outDoc = await PDFDocument.create();
+  const loadedDocs: Array<{doc: PDFDocument; indices: number[]}> = [];
+
   for (const src of sources) {
     const loaded = await PDFDocument.load(src.bytes.slice(0));
     const allIndices = loaded.getPageIndices();
-    const targetIndices =
+    const chosen =
       src.pageIndices && src.pageIndices.length > 0
         ? src.pageIndices.filter((idx) => idx >= 0 && idx < allIndices.length)
         : allIndices;
-    const copied = await outDoc.copyPages(loaded, targetIndices.length > 0 ? targetIndices : allIndices);
-    for (const p of copied) outDoc.addPage(p);
+    loadedDocs.push({doc: loaded, indices: chosen.length > 0 ? chosen : allIndices});
   }
+
+  const appendPage = async (srcDoc: PDFDocument, pageIdx: number) => {
+    if (options?.normalizeToA4) {
+      const a4W = 595.28;
+      const a4H = 841.89;
+      const srcPage = srcDoc.getPage(pageIdx);
+      const {width: srcW, height: srcH} = srcPage.getSize();
+      if (Math.abs(srcW - a4W) < 1 && Math.abs(srcH - a4H) < 1) {
+        const [copied] = await outDoc.copyPages(srcDoc, [pageIdx]);
+        outDoc.addPage(copied);
+        return;
+      }
+      try {
+        const [embedded] = await outDoc.embedPdf(srcDoc, [pageIdx]);
+        const page = outDoc.addPage([a4W, a4H]);
+        const scale = Math.min(a4W / embedded.width, a4H / embedded.height);
+        const drawW = embedded.width * scale;
+        const drawH = embedded.height * scale;
+        page.drawPage(embedded, {
+          x: (a4W - drawW) / 2,
+          y: (a4H - drawH) / 2,
+          width: drawW,
+          height: drawH,
+        });
+      } catch {
+        // Fallback for blank/empty source pages without a /Contents stream
+        const blankPage = outDoc.addPage([a4W, a4H]);
+        drawBlankPageTemplateOnPdfPage(blankPage, 'blank');
+      }
+    } else {
+      const [copied] = await outDoc.copyPages(srcDoc, [pageIdx]);
+      outDoc.addPage(copied);
+    }
+  };
+
+  if (options?.interleave && loadedDocs.length > 1) {
+    const maxLen = Math.max(...loadedDocs.map((d) => d.indices.length));
+    for (let i = 0; i < maxLen; i++) {
+      for (const entry of loadedDocs) {
+        if (i < entry.indices.length) {
+          await appendPage(entry.doc, entry.indices[i]);
+        }
+      }
+    }
+  } else {
+    for (const entry of loadedDocs) {
+      for (const idx of entry.indices) {
+        await appendPage(entry.doc, idx);
+      }
+    }
+  }
+
   if (options?.addPageNumbers) {
     const font = await outDoc.embedFont(StandardFonts.Helvetica);
     const pages = outDoc.getPages();
@@ -967,8 +1193,9 @@ export async function combineMultiplePdfs(
       });
     });
   }
+
   outDoc.setTitle(outputTitle);
-  outDoc.setProducer('R-PDFReader v0.1.0');
+  outDoc.setProducer('R-PDFReader v0.2.0');
   const bytes = await outDoc.save();
   const sha256 = await computeSha256Hex(bytes);
   return {bytes, pageCount: outDoc.getPageCount(), sha256};
@@ -980,13 +1207,20 @@ export async function processScannedImage(
   rotationDeg: number,
   brightness = 0,
   contrast = 0,
+  trimPercent = 0,
 ): Promise<string> {
   return new Promise((resolve) => {
     const img = new Image();
     img.onload = () => {
+      const trimRatio = Math.max(0, Math.min(0.15, trimPercent / 100));
+      const srcX = Math.round(img.width * trimRatio);
+      const srcY = Math.round(img.height * trimRatio);
+      const srcW = Math.max(10, Math.round(img.width * (1 - trimRatio * 2)));
+      const srcH = Math.max(10, Math.round(img.height * (1 - trimRatio * 2)));
+
       const swap = rotationDeg % 180 !== 0;
-      const w = swap ? img.height : img.width;
-      const h = swap ? img.width : img.height;
+      const w = swap ? srcH : srcW;
+      const h = swap ? srcW : srcH;
       const maxDim = 1600;
       const ratio = Math.min(1, maxDim / Math.max(w, h));
       const targetW = Math.max(1, Math.round(w * ratio));
@@ -1006,7 +1240,7 @@ export async function processScannedImage(
       ctx.rotate((rotationDeg * Math.PI) / 180);
       const drawW = swap ? targetH : targetW;
       const drawH = swap ? targetW : targetH;
-      ctx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
+      ctx.drawImage(img, srcX, srcY, srcW, srcH, -drawW / 2, -drawH / 2, drawW, drawH);
       ctx.restore();
 
       if (filter !== 'original' || brightness !== 0 || contrast !== 0) {
@@ -1069,8 +1303,8 @@ export async function createSampleScanDataUrl(): Promise<string> {
 
   ctx.fillStyle = '#475569';
   ctx.font = '22px system-ui, sans-serif';
-  ctx.fillText('Captured via R-PDFReader Offline Scanner', 96, 190);
-  ctx.fillText('Date: 2026-12-11   Ref: #SCN-4092', 96, 232);
+  ctx.fillText('Captured via R-PDFReader v0.2.0 Offline Scanner', 96, 190);
+  ctx.fillText('Date: 2026-12-12   Ref: #SCN-4092', 96, 232);
 
   ctx.fillStyle = '#e2e8f0';
   ctx.fillRect(96, 280, 708, 2);
@@ -1093,6 +1327,7 @@ export async function createSampleScanDataUrl(): Promise<string> {
 export async function scannedPagesToPdf(
   pages: ScannedPage[],
   title: string,
+  paperSize: ScanPaperSize = 'auto',
 ): Promise<{bytes: Uint8Array; sha256: string; pageCount: number}> {
   const doc = await PDFDocument.create();
   for (const p of pages) {
@@ -1101,11 +1336,18 @@ export async function scannedPagesToPdf(
     const embedded = isPng ? await doc.embedPng(bytes) : await doc.embedJpg(bytes);
 
     const isLandscape = embedded.width > embedded.height;
-    const pageW = isLandscape ? 841.89 : 595.28;
-    const pageH = isLandscape ? 595.28 : 841.89;
-    const page = doc.addPage([pageW, pageH]);
+    let pageW = isLandscape ? 841.89 : 595.28;
+    let pageH = isLandscape ? 595.28 : 841.89;
+    if (paperSize === 'a4') {
+      pageW = isLandscape ? 841.89 : 595.28;
+      pageH = isLandscape ? 595.28 : 841.89;
+    } else if (paperSize === 'letter') {
+      pageW = isLandscape ? 792 : 612;
+      pageH = isLandscape ? 612 : 792;
+    }
 
-    const margin = 24;
+    const page = doc.addPage([pageW, pageH]);
+    const margin = 20;
     const maxW = pageW - margin * 2;
     const maxH = pageH - margin * 2;
     const scale = Math.min(maxW / embedded.width, maxH / embedded.height);
@@ -1120,9 +1362,8 @@ export async function scannedPagesToPdf(
     });
   }
   doc.setTitle(title);
-  doc.setProducer('R-PDFReader Offline Scanner');
+  doc.setProducer('R-PDFReader v0.2.0 Offline Scanner');
   const bytes = await doc.save();
   const sha256 = await computeSha256Hex(bytes);
   return {bytes, sha256, pageCount: doc.getPageCount()};
 }
-

@@ -2,6 +2,7 @@ import React, {useState} from 'react';
 import {
   Check,
   Globe,
+  Info,
   Lock,
   Moon,
   Palette,
@@ -360,6 +361,28 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             {storageFeedback}
           </p>
         )}
+      </section>
+
+      {/* About & Credit Section */}
+      <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
+        <div className="flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl accent-soft-bg accent-text">
+              <Info className="h-5 w-5" aria-hidden="true" />
+            </span>
+            <div>
+              <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                {t.appName} · {t.versionLabel}
+              </p>
+              <p className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                {t.createdByText}
+              </p>
+            </div>
+          </div>
+          <span className="text-xs font-semibold tabular-nums text-slate-500 dark:text-slate-400">
+            0.2.0
+          </span>
+        </div>
       </section>
     </div>
   );

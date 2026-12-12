@@ -4,31 +4,39 @@ import {
   AlignLeft,
   AlignRight,
   ArrowLeft,
+  ArrowLeftRight,
   ArrowUpRight,
   Bold,
   BookOpen,
   Brush,
+  Calendar,
   Check,
   CheckSquare,
+  ChevronLeft,
+  ChevronRight,
   Circle,
+  Columns2,
   Copy,
   Download,
   Droplets,
   Eraser,
   FileDown,
+  FileImage,
   FileText,
+  Grid,
   Highlighter,
   Info,
   Italic,
   Layers,
   MessageSquare,
   Minus,
-  Moon,
   MousePointerClick,
   Pen,
   PenTool,
   Plus,
   Redo2,
+  Replace,
+  Rows3,
   Save,
   Search,
   Share2,
@@ -47,9 +55,11 @@ import {
 import type {TranslationStrings} from '../i18n/translations';
 import type {
   AnnotationTool,
+  BlankPageTemplate,
   EditorMode,
   EditorStateSnapshot,
   ExtractedTextItem,
+  PaperTheme,
   PdfAnnotation,
   PdfMetadataInfo,
   PlacedSignature,
@@ -57,6 +67,7 @@ import type {
   StoredPdfFile,
   TextEditOverlay,
   TextFontFamily,
+  ViewLayoutMode,
   WatermarkConfig,
 } from '../types/pdf';
 import {
@@ -65,6 +76,7 @@ import {
   mergeAnotherPdf,
   type ParsedPdfResult,
   readPdfMetadata,
+  renderPdfBytesPageToPngBlob,
   savePdfWithEdits,
 } from '../utils/pdfEngine';
 import {
@@ -74,10 +86,13 @@ import {
   createOverlayFromExtracted,
   deletePageAtPosition,
   duplicatePageAtPosition,
+  findAndReplaceTextOverlays,
   formatShortHexHash,
   insertBlankPageAfter,
   mergeTextOverlay,
   movePageInOrder,
+  reversePageOrder,
+  rotateAllPagesInOrder,
   rotatePageAtPosition,
   searchExtractedText,
 } from '../utils/pdfGeometry';
@@ -115,7 +130,7 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
   onDeleteSignature,
 }) => {
   const scrollContainerRef = useRef<HTMLDivElement>(null);
-  const pageWrapperRefs = useRef<Record<number, HTMLDivElement | null>>({});
+  const pagePosRefs = useRef<Record<number, HTMLDivElement | null>>({});
 
   const [parsed, setParsed] = useState<ParsedPdfResult | null>(null);
   const [workingBytes, setWorkingBytes] = useState<ArrayBuffer>(file.data);
@@ -127,7 +142,10 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
   const [viewportWidth, setViewportWidth] = useState<number>(() =>
     typeof window !== 'undefined' ? window.innerWidth : 800,
   );
-  const [nightPaper, setNightPaper] = useState(false);
+  const [paperTheme, setPaperTheme] = useState<PaperTheme>('default');
+  const [viewLayout, setViewLayout] = useState<ViewLayoutMode>('scroll');
+  const [currentPagePos, setCurrentPagePos] = useState<number>(0);
+  const [pageJumpInput, setPageJumpInput] = useState<string>('1');
 
   const [history, setHistory] = useState<EditorStateSnapshot[]>([
     {
@@ -146,6 +164,12 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
   const [selectedTextId, setSelectedTextId] = useState<string | null>(null);
   const [inlineEditingTextId, setInlineEditingTextId] = useState<string | null>(null);
   const [isPlacingText, setIsPlacingText] = useState(false);
+  const [snapToGrid, setSnapToGrid] = useState(false);
+  const [showFindReplace, setShowFindReplace] = useState(false);
+  const [findQuery, setFindQuery] = useState('');
+  const [replaceWith, setReplaceWith] = useState('');
+  const [matchCase, setMatchCase] = useState(false);
+
   const [showSignatureModal, setShowSignatureModal] = useState(false);
   const [showSaveAsModal, setShowSaveAsModal] = useState(false);
   const [showWatermarkModal, setShowWatermarkModal] = useState(false);
@@ -155,6 +179,8 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
   const [pendingSignature, setPendingSignature] = useState<{
     dataUrl: string;
     signerName: string;
+    signerTitle?: string;
+    widthRatio: number;
     includeVerificationStamp: boolean;
   } | null>(null);
 
@@ -162,6 +188,8 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
     useState<AnnotationTool>('highlight');
   const [annotationColor, setAnnotationColor] = useState('#facc15');
   const [annotationStroke, setAnnotationStroke] = useState(3);
+  const [annotationDashed, setAnnotationDashed] = useState(false);
+  const [annotationOpacity, setAnnotationOpacity] = useState(1);
   const [activeStampText, setActiveStampText] = useState('APPROVED');
   const [pendingNoteCoords, setPendingNoteCoords] = useState<{
     pageIndex: number;
@@ -170,7 +198,6 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
   } | null>(null);
   const [noteDraft, setNoteDraft] = useState('');
 
-  // Watermark & Metadata state
   const [wmDraft, setWmDraft] = useState<WatermarkConfig>({
     text: 'CONFIDENTIAL',
     color: '#64748b',
@@ -198,6 +225,8 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
     setCurrentSha256(file.sha256);
     setIsSignedDoc(file.isSigned);
     setMetadataDirty(false);
+    setCurrentPagePos(0);
+    setPageJumpInput('1');
     setHistory([
       {
         textEdits: [],
@@ -242,6 +271,16 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
     };
   }, [workingBytes]);
 
+  useEffect(() => {
+    const maxPos = Math.max(0, currentSnapshot.pageOps.pageOrder.length - 1);
+    if (currentPagePos > maxPos) {
+      setCurrentPagePos(maxPos);
+      setPageJumpInput(String(maxPos + 1));
+    } else {
+      setPageJumpInput(String(currentPagePos + 1));
+    }
+  }, [currentPagePos, currentSnapshot.pageOps.pageOrder.length]);
+
   const showToast = (msg: string) => {
     setStatusToast(msg);
     window.setTimeout(() => {
@@ -278,13 +317,26 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
     return ids;
   }, [searchMatches]);
 
+  const jumpToPagePos = (pos: number) => {
+    const maxPos = Math.max(0, currentSnapshot.pageOps.pageOrder.length - 1);
+    const target = Math.max(0, Math.min(maxPos, pos));
+    setCurrentPagePos(target);
+    setPageJumpInput(String(target + 1));
+    const el = pagePosRefs.current[target];
+    if (el) el.scrollIntoView({behavior: 'smooth', block: 'start'});
+  };
+
   useEffect(() => {
     if (searchMatches.length > 0 && searchMatches[activeMatchIdx]) {
       const pageIdx = searchMatches[activeMatchIdx].pageIndex;
-      const el = pageWrapperRefs.current[pageIdx];
-      if (el) el.scrollIntoView({behavior: 'smooth', block: 'center'});
+      const matchPos = currentSnapshot.pageOps.pageOrder.findIndex((orig) => orig === pageIdx);
+      if (matchPos >= 0) {
+        setCurrentPagePos(matchPos);
+        const el = pagePosRefs.current[matchPos];
+        if (el) el.scrollIntoView({behavior: 'smooth', block: 'center'});
+      }
     }
-  }, [activeMatchIdx, searchMatches]);
+  }, [activeMatchIdx, searchMatches, currentSnapshot.pageOps.pageOrder]);
 
   const renderWidthPx = useMemo(() => {
     const base = Math.min(760, Math.max(300, viewportWidth - 32));
@@ -393,6 +445,7 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
     newName: string;
     saveToLibrary: boolean;
     downloadFile: boolean;
+    includePageNumbers: boolean;
   }) => {
     const {bytes, sha256, pageCount} = await savePdfWithEdits({
       originalBytes: workingBytes,
@@ -403,6 +456,7 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
       watermark: currentSnapshot.watermark,
       metadata,
       title: options.newName,
+      addPageNumbers: options.includePageNumbers,
     });
 
     if (options.downloadFile) {
@@ -451,6 +505,27 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
     triggerDownload(bytes, file.name);
   };
 
+  const handleExportCurrentPagePng = async () => {
+    const bytes = await buildExportBytes();
+    const page1Based = Math.max(
+      1,
+      Math.min(currentSnapshot.pageOps.pageOrder.length, currentPagePos + 1),
+    );
+    const blob = await renderPdfBytesPageToPngBlob(bytes, page1Based);
+    if (!blob) return;
+    const baseName = file.name.replace(/\.pdf$/i, '');
+    const pngName = `${baseName}_page_${page1Based}.png`;
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = pngName;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    showToast(t.pngExportedNotice);
+  };
+
   const handleSharePdf = async () => {
     const bytes = await buildExportBytes();
     const androidBridge = (
@@ -468,10 +543,12 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
 
     const pdfFile = new File([bytes.slice().buffer], file.name, {type: 'application/pdf'});
     if (navigator.share && navigator.canShare?.({files: [pdfFile]})) {
-      await navigator.share({
-        title: file.name,
-        files: [pdfFile],
-      }).catch(() => undefined);
+      await navigator
+        .share({
+          title: file.name,
+          files: [pdfFile],
+        })
+        .catch(() => undefined);
     } else {
       await handleExportDownload();
     }
@@ -530,7 +607,12 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
       const step = e.shiftKey ? 0.02 : 0.004;
-      if (e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      if (
+        e.key === 'ArrowUp' ||
+        e.key === 'ArrowDown' ||
+        e.key === 'ArrowLeft' ||
+        e.key === 'ArrowRight'
+      ) {
         e.preventDefault();
         const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0;
         const dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0;
@@ -540,6 +622,7 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
             curr.yRatio + dy,
             curr.widthRatio,
             curr.heightRatio,
+            snapToGrid,
           );
           return {...curr, xRatio: clamped.xRatio, yRatio: clamped.yRatio};
         });
@@ -603,6 +686,7 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
       nextRect.yRatio,
       nextRect.widthRatio ?? base.widthRatio,
       base.heightRatio,
+      snapToGrid,
     );
     const updated: TextEditOverlay = {
       ...base,
@@ -618,7 +702,7 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
   };
 
   const handlePlaceNewTextAt = (pageIndex: number, xRatio: number, yRatio: number) => {
-    const clamped = clampMovedTextBox(xRatio, yRatio, 0.28, 0.032);
+    const clamped = clampMovedTextBox(xRatio, yRatio, 0.28, 0.032, snapToGrid);
     const id = `new-txt-${Date.now()}`;
     const newBlock: TextEditOverlay = {
       id,
@@ -651,9 +735,63 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
   };
 
   const handleAddNewTextBlock = () => {
-    const firstOrig = currentSnapshot.pageOps.pageOrder[0];
-    const targetPageIndex = firstOrig >= 0 ? firstOrig : 0;
+    const currOrig = currentSnapshot.pageOps.pageOrder[currentPagePos];
+    const targetPageIndex = currOrig !== undefined && currOrig >= 0 ? currOrig : 0;
     handlePlaceNewTextAt(targetPageIndex, 0.14, 0.16);
+  };
+
+  const handleAddDateStamp = () => {
+    const currOrig = currentSnapshot.pageOps.pageOrder[currentPagePos];
+    const targetPageIndex = currOrig !== undefined && currOrig >= 0 ? currOrig : 0;
+    const todayStr = new Date().toISOString().slice(0, 10);
+    const id = `date-txt-${Date.now()}`;
+    const dateOverlay: TextEditOverlay = {
+      id,
+      pageIndex: targetPageIndex,
+      text: `Date: ${todayStr}`,
+      originalText: '',
+      xRatio: 0.14,
+      yRatio: 0.78,
+      widthRatio: 0.26,
+      heightRatio: 0.03,
+      fontSizePt: 11,
+      fontFamily: 'sans',
+      align: 'left',
+      color: '#1e293b',
+      backgroundColor: 'transparent',
+      opacity: 1,
+      bold: true,
+      italic: false,
+      underline: false,
+      isNew: true,
+      coverBackground: false,
+    };
+    commitSnapshot((prev) => ({
+      ...prev,
+      textEdits: [...prev.textEdits, dateOverlay],
+    }));
+    setSelectedTextId(id);
+    setMode('editText');
+    showToast(todayStr);
+  };
+
+  const handleRunFindReplace = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!findQuery.trim()) return;
+    const {nextEdits, replacedCount} = findAndReplaceTextOverlays(
+      allExtractedItems,
+      currentSnapshot.textEdits,
+      findQuery,
+      replaceWith,
+      matchCase,
+    );
+    if (replacedCount > 0) {
+      commitSnapshot((prev) => ({
+        ...prev,
+        textEdits: nextEdits,
+      }));
+    }
+    showToast(`${t.replacedCountNotice} ${replacedCount}`);
   };
 
   const handleDuplicateSelectedText = () => {
@@ -664,6 +802,7 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
       curr.yRatio + 0.035,
       curr.widthRatio,
       curr.heightRatio,
+      snapToGrid,
     );
     const dupId = `new-txt-${Date.now()}`;
     const copy: TextEditOverlay = {
@@ -717,8 +856,8 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
 
   const handlePlaceSignatureAt = (pageIndex: number, xRatio: number, yRatio: number) => {
     if (!pendingSignature) return;
-    const widthRatio = 0.28;
-    const heightRatio = 0.095;
+    const widthRatio = pendingSignature.widthRatio || 0.28;
+    const heightRatio = Number((widthRatio * 0.34).toFixed(4));
     const clampedX = Math.max(0.02, Math.min(1 - widthRatio, xRatio - widthRatio / 2));
     const clampedY = Math.max(0.02, Math.min(1 - heightRatio, yRatio - heightRatio / 2));
     const sig: PlacedSignature = {
@@ -726,6 +865,7 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
       pageIndex,
       dataUrl: pendingSignature.dataUrl,
       signerName: pendingSignature.signerName,
+      signerTitle: pendingSignature.signerTitle,
       signedAtIso: new Date().toISOString(),
       xRatio: clampedX,
       yRatio: clampedY,
@@ -801,6 +941,7 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
     {id: 'pen', label: t.toolPen, icon: <Pen className="h-4 w-4" />},
     {id: 'line', label: t.toolLine, icon: <Minus className="h-4 w-4" />},
     {id: 'arrow', label: t.toolArrow, icon: <ArrowUpRight className="h-4 w-4" />},
+    {id: 'doubleArrow', label: t.toolDoubleArrow, icon: <ArrowLeftRight className="h-4 w-4" />},
     {id: 'rect', label: t.toolRect, icon: <Square className="h-4 w-4" />},
     {id: 'circle', label: t.toolCircle, icon: <Circle className="h-4 w-4" />},
     {id: 'whiteout', label: t.toolWhiteout, icon: <Eraser className="h-4 w-4" />},
@@ -817,6 +958,25 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
   ];
 
   const stampPresets = [t.stampApproved, t.stampConfidential, t.stampDraft, t.stampReviewed];
+  const totalDisplayedPages = currentSnapshot.pageOps.pageOrder.length;
+
+  const paperThemeOptions: Array<{id: PaperTheme; label: string}> = [
+    {id: 'default', label: t.paperDefault},
+    {id: 'sepia', label: t.paperSepia},
+    {id: 'night', label: t.paperNight},
+  ];
+
+  const renderedEntries =
+    viewLayout === 'single'
+      ? [
+          {
+            origIdx:
+              currentSnapshot.pageOps.pageOrder[currentPagePos] ??
+              currentSnapshot.pageOps.pageOrder[0],
+            pos: Math.min(currentPagePos, Math.max(0, totalDisplayedPages - 1)),
+          },
+        ]
+      : currentSnapshot.pageOps.pageOrder.map((origIdx, pos) => ({origIdx, pos}));
 
   return (
     <div className="flex h-dvh flex-col bg-slate-100 dark:bg-slate-950">
@@ -895,7 +1055,7 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
         </div>
       </header>
 
-      {/* Read Mode Utility Bar (Search, Watermark, Properties, Night Paper, Export, Share) */}
+      {/* Read Mode Utility Bar (Search, Paper Theme, Page Jump, Layout, Watermark, Properties, PNG, PDF, Share) */}
       {mode === 'read' && (
         <div className="flex items-center justify-between gap-2 overflow-x-auto border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 px-3 py-1.5">
           <div className="flex items-center gap-1.5 shrink-0">
@@ -912,19 +1072,92 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
               <Search className="h-3.5 w-3.5" />
               <span>{t.searchInPdf}</span>
             </button>
+
+            <div
+              role="group"
+              aria-label={t.paperThemeLabel}
+              className="inline-flex items-center rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 p-0.5"
+            >
+              {paperThemeOptions.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setPaperTheme(opt.id)}
+                  className={`min-h-[30px] rounded-lg px-2 text-xs font-medium whitespace-nowrap transition-colors ${
+                    paperTheme === opt.id
+                      ? 'accent-bg text-white'
+                      : 'text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+
             <button
               type="button"
-              onClick={() => setNightPaper((n) => !n)}
-              aria-pressed={nightPaper}
-              className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-xl px-2.5 text-xs font-medium whitespace-nowrap ${
-                nightPaper
-                  ? 'accent-soft-bg accent-text'
-                  : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+              onClick={() => setViewLayout((v) => (v === 'scroll' ? 'single' : 'scroll'))}
+              aria-pressed={viewLayout === 'single'}
+              className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border px-2.5 text-xs font-medium whitespace-nowrap ${
+                viewLayout === 'single'
+                  ? 'border-[var(--accent-primary)] accent-soft-bg accent-text'
+                  : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
               }`}
             >
-              <Moon className="h-3.5 w-3.5" />
-              <span>{t.nightPaper}</span>
+              {viewLayout === 'single' ? (
+                <Columns2 className="h-3.5 w-3.5" />
+              ) : (
+                <Rows3 className="h-3.5 w-3.5" />
+              )}
+              <span>{viewLayout === 'single' ? t.singlePageMode : t.scrollMode}</span>
             </button>
+
+            {totalDisplayedPages > 1 && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const num = Number.parseInt(pageJumpInput, 10);
+                  if (!Number.isNaN(num)) jumpToPagePos(num - 1);
+                }}
+                className="inline-flex items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-1.5 py-0.5"
+              >
+                <button
+                  type="button"
+                  disabled={currentPagePos <= 0}
+                  onClick={() => jumpToPagePos(currentPagePos - 1)}
+                  aria-label={t.prevMatch}
+                  className="h-7 w-7 inline-flex items-center justify-center rounded-lg text-slate-600 dark:text-slate-300 disabled:opacity-30"
+                >
+                  <ChevronLeft className="h-3.5 w-3.5 rtl:rotate-180" />
+                </button>
+                <input
+                  type="number"
+                  min={1}
+                  max={totalDisplayedPages}
+                  value={pageJumpInput}
+                  onChange={(e) => setPageJumpInput(e.target.value)}
+                  onBlur={() => {
+                    const num = Number.parseInt(pageJumpInput, 10);
+                    if (!Number.isNaN(num)) jumpToPagePos(num - 1);
+                  }}
+                  aria-label={t.goToPageLabel}
+                  className="w-10 bg-transparent text-center text-xs font-semibold tabular-nums text-slate-800 dark:text-slate-100 focus:outline-none"
+                />
+                <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums pe-0.5">
+                  / {totalDisplayedPages}
+                </span>
+                <button
+                  type="button"
+                  disabled={currentPagePos >= totalDisplayedPages - 1}
+                  onClick={() => jumpToPagePos(currentPagePos + 1)}
+                  aria-label={t.nextMatch}
+                  className="h-7 w-7 inline-flex items-center justify-center rounded-lg text-slate-600 dark:text-slate-300 disabled:opacity-30"
+                >
+                  <ChevronRight className="h-3.5 w-3.5 rtl:rotate-180" />
+                </button>
+              </form>
+            )}
+
             <button
               type="button"
               onClick={() => {
@@ -953,6 +1186,15 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => void handleExportCurrentPagePng()}
+              aria-label={t.exportPng}
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 px-2.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
+            >
+              <FileImage className="h-3.5 w-3.5" />
+              <span className="hidden md:inline">{t.exportPng}</span>
+            </button>
             <button
               type="button"
               onClick={() => void handleExportDownload()}
@@ -997,13 +1239,26 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
               : ''}
           </span>
           {searchMatches.length > 1 && (
-            <button
-              type="button"
-              onClick={() => setActiveMatchIdx((i) => (i + 1) % searchMatches.length)}
-              className="min-h-[36px] rounded-lg border border-slate-200 dark:border-slate-700 px-3 text-xs font-medium text-slate-700 dark:text-slate-200"
-            >
-              Next
-            </button>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() =>
+                  setActiveMatchIdx(
+                    (i) => (i - 1 + searchMatches.length) % searchMatches.length,
+                  )
+                }
+                className="min-h-[36px] rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 text-xs font-medium text-slate-700 dark:text-slate-200"
+              >
+                {t.prevMatch}
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveMatchIdx((i) => (i + 1) % searchMatches.length)}
+                className="min-h-[36px] rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 text-xs font-medium text-slate-700 dark:text-slate-200"
+              >
+                {t.nextMatch}
+              </button>
+            </div>
           )}
           <button
             type="button"
@@ -1019,219 +1274,314 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
         </div>
       )}
 
-      {/* Contextual Mode Sub-bar */}
+      {/* Contextual Edit Text Sub-bar */}
       {mode === 'editText' && (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 px-3 py-2">
-          {selectedOverlay ? (
-            <div className="flex flex-wrap items-center gap-1.5 w-full justify-between">
-              <div className="flex flex-wrap items-center gap-1">
-                <select
-                  value={selectedOverlay.fontFamily ?? 'sans'}
-                  onChange={(e) =>
-                    updateSelectedOverlay((curr) => ({
-                      ...curr,
-                      fontFamily: e.target.value as TextFontFamily,
-                    }))
-                  }
-                  aria-label={t.fontFamily}
-                  className="min-h-[34px] rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-2 text-xs font-medium text-slate-800 dark:text-slate-100"
-                >
-                  <option value="sans">{t.fontSans}</option>
-                  <option value="serif">{t.fontSerif}</option>
-                  <option value="mono">{t.fontMono}</option>
-                </select>
-
-                <div className="inline-flex items-center rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950">
-                  <button
-                    type="button"
-                    onClick={() =>
+        <div className="border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 px-3 py-2 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            {selectedOverlay ? (
+              <div className="flex flex-wrap items-center gap-1.5 w-full justify-between">
+                <div className="flex flex-wrap items-center gap-1">
+                  <select
+                    value={selectedOverlay.fontFamily ?? 'sans'}
+                    onChange={(e) =>
                       updateSelectedOverlay((curr) => ({
                         ...curr,
-                        fontSizePt: Math.max(7, Number((curr.fontSizePt - 1).toFixed(1))),
+                        fontFamily: e.target.value as TextFontFamily,
                       }))
                     }
-                    aria-label="Decrease font size toolbar"
-                    className="h-8 w-7 inline-flex items-center justify-center text-slate-700 dark:text-slate-200"
+                    aria-label={t.fontFamily}
+                    className="min-h-[34px] rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-2 text-xs font-medium text-slate-800 dark:text-slate-100"
                   >
-                    <Minus className="h-3.5 w-3.5" />
+                    <option value="sans">{t.fontSans}</option>
+                    <option value="serif">{t.fontSerif}</option>
+                    <option value="mono">{t.fontMono}</option>
+                  </select>
+
+                  <div className="inline-flex items-center rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateSelectedOverlay((curr) => ({
+                          ...curr,
+                          fontSizePt: Math.max(7, Number((curr.fontSizePt - 1).toFixed(1))),
+                        }))
+                      }
+                      aria-label="Decrease font size toolbar"
+                      className="h-8 w-7 inline-flex items-center justify-center text-slate-700 dark:text-slate-200"
+                    >
+                      <Minus className="h-3.5 w-3.5" />
+                    </button>
+                    <span className="px-1.5 text-xs font-semibold tabular-nums text-slate-800 dark:text-slate-100">
+                      {selectedOverlay.fontSizePt}pt
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateSelectedOverlay((curr) => ({
+                          ...curr,
+                          fontSizePt: Math.min(72, Number((curr.fontSizePt + 1).toFixed(1))),
+                        }))
+                      }
+                      aria-label="Increase font size toolbar"
+                      className="h-8 w-7 inline-flex items-center justify-center text-slate-700 dark:text-slate-200"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateSelectedOverlay((curr) => ({...curr, bold: !curr.bold}))
+                    }
+                    aria-label={t.bold}
+                    aria-pressed={selectedOverlay.bold}
+                    className={`h-8 w-8 inline-flex items-center justify-center rounded-lg border ${
+                      selectedOverlay.bold
+                        ? 'accent-bg border-transparent text-white'
+                        : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+                    }`}
+                  >
+                    <Bold className="h-3.5 w-3.5" />
                   </button>
-                  <span className="px-1.5 text-xs font-semibold tabular-nums text-slate-800 dark:text-slate-100">
-                    {selectedOverlay.fontSizePt}pt
-                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateSelectedOverlay((curr) => ({...curr, italic: !curr.italic}))
+                    }
+                    aria-label={t.italic}
+                    aria-pressed={selectedOverlay.italic}
+                    className={`h-8 w-8 inline-flex items-center justify-center rounded-lg border ${
+                      selectedOverlay.italic
+                        ? 'accent-bg border-transparent text-white'
+                        : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+                    }`}
+                  >
+                    <Italic className="h-3.5 w-3.5" />
+                  </button>
                   <button
                     type="button"
                     onClick={() =>
                       updateSelectedOverlay((curr) => ({
                         ...curr,
-                        fontSizePt: Math.min(72, Number((curr.fontSizePt + 1).toFixed(1))),
+                        underline: !curr.underline,
                       }))
                     }
-                    aria-label="Increase font size toolbar"
-                    className="h-8 w-7 inline-flex items-center justify-center text-slate-700 dark:text-slate-200"
+                    aria-label={t.underline}
+                    aria-pressed={Boolean(selectedOverlay.underline)}
+                    className={`h-8 w-8 inline-flex items-center justify-center rounded-lg border ${
+                      selectedOverlay.underline
+                        ? 'accent-bg border-transparent text-white'
+                        : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+                    }`}
+                  >
+                    <Underline className="h-3.5 w-3.5" />
+                  </button>
+
+                  <div className="hidden sm:inline-flex items-center gap-0.5 rounded-lg border border-slate-200 dark:border-slate-700 p-0.5">
+                    {(
+                      [
+                        {id: 'left', icon: <AlignLeft className="h-3.5 w-3.5" />, label: t.alignLeft},
+                        {
+                          id: 'center',
+                          icon: <AlignCenter className="h-3.5 w-3.5" />,
+                          label: t.alignCenter,
+                        },
+                        {id: 'right', icon: <AlignRight className="h-3.5 w-3.5" />, label: t.alignRight},
+                      ] as const
+                    ).map((al) => (
+                      <button
+                        key={al.id}
+                        type="button"
+                        onClick={() =>
+                          updateSelectedOverlay((curr) => ({...curr, align: al.id}))
+                        }
+                        aria-label={al.label}
+                        className={`h-7 w-7 inline-flex items-center justify-center rounded ${
+                          (selectedOverlay.align ?? 'left') === al.id
+                            ? 'accent-bg text-white'
+                            : 'text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
+                        {al.icon}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="flex items-center gap-1 ps-1">
+                    {['#111827', '#1d4ed8', '#b91c1c', '#047857'].map((col) => (
+                      <button
+                        key={col}
+                        type="button"
+                        onClick={() =>
+                          updateSelectedOverlay((curr) => ({...curr, color: col}))
+                        }
+                        aria-label={`${t.textColor} ${col}`}
+                        className={`h-5 w-5 rounded-full border-2 ${
+                          selectedOverlay.color === col
+                            ? 'border-slate-900 dark:border-white scale-110'
+                            : 'border-transparent'
+                        }`}
+                        style={{backgroundColor: col}}
+                      />
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateSelectedOverlay((curr) => ({
+                        ...curr,
+                        xRatio: Math.max(0.02, Number(((1 - curr.widthRatio) / 2).toFixed(4))),
+                      }))
+                    }
+                    className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 text-xs font-medium text-slate-700 dark:text-slate-200 whitespace-nowrap"
+                  >
+                    <AlignCenter className="h-3.5 w-3.5" />
+                    <span>{t.centerHorizLabel}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSnapToGrid((s) => !s)}
+                    aria-pressed={snapToGrid}
+                    className={`inline-flex min-h-[34px] items-center gap-1 rounded-lg border px-2.5 text-xs font-medium whitespace-nowrap ${
+                      snapToGrid
+                        ? 'border-[var(--accent-primary)] accent-soft-bg accent-text'
+                        : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+                    }`}
+                  >
+                    <Grid className="h-3.5 w-3.5" />
+                    <span>{t.snapToGridLabel}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditingTextDraft(selectedOverlay)}
+                    className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 text-xs font-medium text-slate-700 dark:text-slate-200"
+                  >
+                    <SlidersHorizontal className="h-3.5 w-3.5" />
+                    <span>{t.textStyleMore}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleDuplicateSelectedText}
+                    aria-label={t.duplicateText}
+                    className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 px-2 text-xs font-medium text-slate-700 dark:text-slate-200"
+                  >
+                    <Copy className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleAddNewTextBlock}
+                    className="inline-flex min-h-[34px] items-center gap-1 rounded-lg accent-bg px-2.5 text-xs font-semibold text-white whitespace-nowrap"
                   >
                     <Plus className="h-3.5 w-3.5" />
+                    <span>{t.addNewText}</span>
                   </button>
                 </div>
-
-                <button
-                  type="button"
-                  onClick={() =>
-                    updateSelectedOverlay((curr) => ({...curr, bold: !curr.bold}))
-                  }
-                  aria-label={t.bold}
-                  aria-pressed={selectedOverlay.bold}
-                  className={`h-8 w-8 inline-flex items-center justify-center rounded-lg border ${
-                    selectedOverlay.bold
-                      ? 'accent-bg border-transparent text-white'
-                      : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
-                  }`}
-                >
-                  <Bold className="h-3.5 w-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    updateSelectedOverlay((curr) => ({...curr, italic: !curr.italic}))
-                  }
-                  aria-label={t.italic}
-                  aria-pressed={selectedOverlay.italic}
-                  className={`h-8 w-8 inline-flex items-center justify-center rounded-lg border ${
-                    selectedOverlay.italic
-                      ? 'accent-bg border-transparent text-white'
-                      : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
-                  }`}
-                >
-                  <Italic className="h-3.5 w-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    updateSelectedOverlay((curr) => ({
-                      ...curr,
-                      underline: !curr.underline,
-                    }))
-                  }
-                  aria-label={t.underline}
-                  aria-pressed={Boolean(selectedOverlay.underline)}
-                  className={`h-8 w-8 inline-flex items-center justify-center rounded-lg border ${
-                    selectedOverlay.underline
-                      ? 'accent-bg border-transparent text-white'
-                      : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
-                  }`}
-                >
-                  <Underline className="h-3.5 w-3.5" />
-                </button>
-
-                <div className="hidden sm:inline-flex items-center gap-0.5 rounded-lg border border-slate-200 dark:border-slate-700 p-0.5">
-                  {(
-                    [
-                      {id: 'left', icon: <AlignLeft className="h-3.5 w-3.5" />, label: t.alignLeft},
-                      {
-                        id: 'center',
-                        icon: <AlignCenter className="h-3.5 w-3.5" />,
-                        label: t.alignCenter,
-                      },
-                      {id: 'right', icon: <AlignRight className="h-3.5 w-3.5" />, label: t.alignRight},
-                    ] as const
-                  ).map((al) => (
-                    <button
-                      key={al.id}
-                      type="button"
-                      onClick={() =>
-                        updateSelectedOverlay((curr) => ({...curr, align: al.id}))
-                      }
-                      aria-label={al.label}
-                      className={`h-7 w-7 inline-flex items-center justify-center rounded ${
-                        (selectedOverlay.align ?? 'left') === al.id
-                          ? 'accent-bg text-white'
-                          : 'text-slate-600 dark:text-slate-300'
-                      }`}
-                    >
-                      {al.icon}
-                    </button>
-                  ))}
+              </div>
+            ) : (
+              <>
+                <p className="text-xs text-slate-600 dark:text-slate-300">
+                  {t.editTextHint} ({allExtractedItems.length} {t.editableBlocksCount})
+                </p>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setShowFindReplace((f) => !f)}
+                    aria-pressed={showFindReplace}
+                    className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
+                      showFindReplace
+                        ? 'border-[var(--accent-primary)] accent-soft-bg accent-text'
+                        : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+                    }`}
+                  >
+                    <Replace className="h-3.5 w-3.5" />
+                    <span>{t.findReplaceBtn}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSnapToGrid((s) => !s)}
+                    aria-pressed={snapToGrid}
+                    className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
+                      snapToGrid
+                        ? 'border-[var(--accent-primary)] accent-soft-bg accent-text'
+                        : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+                    }`}
+                  >
+                    <Grid className="h-3.5 w-3.5" />
+                    <span>{t.snapToGridLabel}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsPlacingText((p) => !p)}
+                    aria-pressed={isPlacingText}
+                    className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
+                      isPlacingText
+                        ? 'border-[var(--accent-primary)] accent-soft-bg accent-text'
+                        : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+                    }`}
+                  >
+                    <MousePointerClick className="h-3.5 w-3.5" />
+                    <span>{t.tapPageToAddText}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleAddNewTextBlock}
+                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl accent-bg px-3 py-1.5 text-xs font-semibold text-white whitespace-nowrap"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>{t.addNewText}</span>
+                  </button>
                 </div>
+              </>
+            )}
+          </div>
 
-                <div className="flex items-center gap-1 ps-1">
-                  {['#111827', '#1d4ed8', '#b91c1c', '#047857'].map((col) => (
-                    <button
-                      key={col}
-                      type="button"
-                      onClick={() =>
-                        updateSelectedOverlay((curr) => ({...curr, color: col}))
-                      }
-                      aria-label={`${t.textColor} ${col}`}
-                      className={`h-5 w-5 rounded-full border-2 ${
-                        selectedOverlay.color === col
-                          ? 'border-slate-900 dark:border-white scale-110'
-                          : 'border-transparent'
-                      }`}
-                      style={{backgroundColor: col}}
-                    />
-                  ))}
-                </div>
-              </div>
-
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setEditingTextDraft(selectedOverlay)}
-                  className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 text-xs font-medium text-slate-700 dark:text-slate-200"
-                >
-                  <SlidersHorizontal className="h-3.5 w-3.5" />
-                  <span>{t.textStyleMore}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleDuplicateSelectedText}
-                  aria-label={t.duplicateText}
-                  className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 px-2 text-xs font-medium text-slate-700 dark:text-slate-200"
-                >
-                  <Copy className="h-3.5 w-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={handleAddNewTextBlock}
-                  className="inline-flex min-h-[34px] items-center gap-1 rounded-lg accent-bg px-2.5 text-xs font-semibold text-white whitespace-nowrap"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  <span>{t.addNewText}</span>
-                </button>
-              </div>
-            </div>
-          ) : (
-            <>
-              <p className="text-xs text-slate-600 dark:text-slate-300">
-                {t.editTextHint} ({allExtractedItems.length} {t.editableBlocksCount})
-              </p>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setIsPlacingText((p) => !p)}
-                  aria-pressed={isPlacingText}
-                  className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
-                    isPlacingText
-                      ? 'border-[var(--accent)] accent-soft-bg accent-text'
-                      : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
-                  }`}
-                >
-                  <MousePointerClick className="h-3.5 w-3.5" />
-                  <span>{t.tapPageToAddText}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleAddNewTextBlock}
-                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl accent-bg px-3 py-1.5 text-xs font-semibold text-white whitespace-nowrap"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  <span>{t.addNewText}</span>
-                </button>
-              </div>
-            </>
+          {showFindReplace && (
+            <form
+              onSubmit={handleRunFindReplace}
+              className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100 dark:border-slate-800"
+            >
+              <input
+                type="text"
+                value={findQuery}
+                onChange={(e) => setFindQuery(e.target.value)}
+                placeholder={t.findTextLabel}
+                aria-label={t.findTextLabel}
+                className="min-h-[36px] flex-1 min-w-[130px] rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-2.5 text-xs text-slate-900 dark:text-slate-100"
+              />
+              <input
+                type="text"
+                value={replaceWith}
+                onChange={(e) => setReplaceWith(e.target.value)}
+                placeholder={t.replaceWithLabel}
+                aria-label={t.replaceWithLabel}
+                className="min-h-[36px] flex-1 min-w-[130px] rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-2.5 text-xs text-slate-900 dark:text-slate-100"
+              />
+              <label className="inline-flex items-center gap-1.5 text-xs text-slate-700 dark:text-slate-300 cursor-pointer whitespace-nowrap">
+                <input
+                  type="checkbox"
+                  checked={matchCase}
+                  onChange={(e) => setMatchCase(e.target.checked)}
+                  className="h-3.5 w-3.5 rounded accent-[var(--accent-primary)]"
+                />
+                <span>{t.matchCaseLabel}</span>
+              </label>
+              <button
+                type="submit"
+                disabled={!findQuery.trim()}
+                className="min-h-[36px] rounded-lg accent-bg px-3 text-xs font-semibold text-white disabled:opacity-40 whitespace-nowrap"
+              >
+                {t.replaceAllBtn}
+              </button>
+            </form>
           )}
         </div>
       )}
 
+      {/* Draw Mode Sub-bar */}
       {mode === 'draw' && (
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 px-4 py-2">
           <div className="flex flex-wrap items-center gap-1">
@@ -1252,7 +1602,7 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
             ))}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {['#111827', '#dc2626', '#2563eb', '#059669', '#d97706'].map((col) => (
               <button
                 key={col}
@@ -1267,6 +1617,13 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
                 style={{backgroundColor: col}}
               />
             ))}
+            <input
+              type="color"
+              value={annotationColor}
+              onChange={(e) => setAnnotationColor(e.target.value)}
+              aria-label="Custom draw color"
+              className="h-7 w-7 cursor-pointer rounded border border-slate-200 dark:border-slate-700 bg-transparent p-0"
+            />
             <select
               value={annotationStroke}
               onChange={(e) => setAnnotationStroke(Number(e.target.value))}
@@ -1278,6 +1635,31 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
               <option value={6}>6px</option>
               <option value={10}>10px</option>
             </select>
+            <button
+              type="button"
+              onClick={() => setAnnotationDashed((d) => !d)}
+              aria-pressed={annotationDashed}
+              className={`inline-flex min-h-[34px] items-center rounded-lg border px-2.5 text-xs font-medium whitespace-nowrap ${
+                annotationDashed
+                  ? 'border-[var(--accent-primary)] accent-soft-bg accent-text'
+                  : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+              }`}
+            >
+              {t.dashedStrokeLabel}
+            </button>
+            <label className="inline-flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300">
+              <span>{Math.round(annotationOpacity * 100)}%</span>
+              <input
+                type="range"
+                min={0.3}
+                max={1}
+                step={0.1}
+                value={annotationOpacity}
+                onChange={(e) => setAnnotationOpacity(Number(e.target.value))}
+                aria-label={t.opacityLabel}
+                className="w-16 accent-[var(--accent-primary)]"
+              />
+            </label>
             {currentSnapshot.annotations.length > 0 && (
               <button
                 type="button"
@@ -1297,22 +1679,34 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
         </div>
       )}
 
+      {/* Sign Mode Sub-bar */}
       {mode === 'sign' && (
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 px-4 py-2">
           <p className="text-xs font-medium text-slate-700 dark:text-slate-200">
             {pendingSignature ? t.tapPageToPlaceSignature : t.signDocumentTitle}
           </p>
-          <button
-            type="button"
-            onClick={() => setShowSignatureModal(true)}
-            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl accent-bg px-3 py-1.5 text-xs font-semibold text-white whitespace-nowrap"
-          >
-            <PenTool className="h-3.5 w-3.5" />
-            <span>{t.signDocumentTitle}</span>
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleAddDateStamp}
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
+            >
+              <Calendar className="h-3.5 w-3.5" />
+              <span>{t.addDateStampBtn}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowSignatureModal(true)}
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl accent-bg px-3 py-1.5 text-xs font-semibold text-white whitespace-nowrap"
+            >
+              <PenTool className="h-3.5 w-3.5" />
+              <span>{t.signDocumentTitle}</span>
+            </button>
+          </div>
         </div>
       )}
 
+      {/* Annotate Mode Sub-bar */}
       {mode === 'annotate' && (
         <div className="space-y-2 border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 px-4 py-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1354,6 +1748,13 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
                   style={{backgroundColor: col}}
                 />
               ))}
+              <input
+                type="color"
+                value={annotationColor}
+                onChange={(e) => setAnnotationColor(e.target.value)}
+                aria-label="Custom annotation color"
+                className="h-7 w-7 cursor-pointer rounded border border-slate-200 dark:border-slate-700 bg-transparent p-0"
+              />
             </div>
           </div>
 
@@ -1400,28 +1801,32 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
               Loading PDF...
             </div>
           ) : (
-            currentSnapshot.pageOps.pageOrder.map((origIdx, pos) => {
+            renderedEntries.map(({origIdx, pos}) => {
               const pageInfo = origIdx >= 0 ? parsed.pages[origIdx] : undefined;
               return (
                 <div
                   key={`page-pos-${pos}-${origIdx}`}
                   ref={(el) => {
-                    pageWrapperRefs.current[origIdx >= 0 ? origIdx : pos] = el;
+                    pagePosRefs.current[pos] = el;
                   }}
                 >
                   <PdfPageCanvas
                     pdfProxy={parsed.pdfProxy}
                     sourcePageIndex={origIdx}
+                    blankTemplate={currentSnapshot.pageOps.pageTemplates?.[pos] ?? 'blank'}
                     displayPageNumber={pos + 1}
-                    totalPages={currentSnapshot.pageOps.pageOrder.length}
+                    totalPages={totalDisplayedPages}
                     pageWidthPt={pageInfo?.widthPt ?? 595.28}
                     rotationDeg={currentSnapshot.pageOps.rotations[pos] ?? 0}
                     renderWidthPx={renderWidthPx}
-                    nightPaper={nightPaper}
+                    paperTheme={paperTheme}
                     mode={mode}
+                    snapToGrid={snapToGrid}
                     activeAnnotationTool={activeAnnotationTool}
                     annotationColor={annotationColor}
                     annotationStroke={annotationStroke}
+                    annotationDashed={annotationDashed}
+                    annotationOpacity={annotationOpacity}
                     activeStampText={activeStampText}
                     watermark={currentSnapshot.watermark}
                     extractedItems={pageInfo?.textItems ?? []}
@@ -1467,6 +1872,14 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
                         annotations: [...prev.annotations, ann],
                       }));
                     }}
+                    onMoveAnnotation={(id, xRatio, yRatio) => {
+                      commitSnapshot((prev) => ({
+                        ...prev,
+                        annotations: prev.annotations.map((a) =>
+                          a.id === id ? {...a, xRatio, yRatio} : a,
+                        ),
+                      }));
+                    }}
                     onDeleteAnnotation={(id: string) => {
                       commitSnapshot((prev) => ({
                         ...prev,
@@ -1497,6 +1910,32 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
                 </div>
               );
             })
+          )}
+
+          {parsed && viewLayout === 'single' && totalDisplayedPages > 1 && (
+            <div className="flex items-center gap-3 pt-2">
+              <button
+                type="button"
+                disabled={currentPagePos <= 0}
+                onClick={() => jumpToPagePos(currentPagePos - 1)}
+                className="inline-flex min-h-[40px] items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 text-xs font-semibold text-slate-700 dark:text-slate-200 disabled:opacity-30"
+              >
+                <ChevronLeft className="h-4 w-4 rtl:rotate-180" />
+                <span>{t.prevMatch}</span>
+              </button>
+              <span className="text-xs font-semibold tabular-nums text-slate-600 dark:text-slate-300">
+                {currentPagePos + 1} / {totalDisplayedPages}
+              </span>
+              <button
+                type="button"
+                disabled={currentPagePos >= totalDisplayedPages - 1}
+                onClick={() => jumpToPagePos(currentPagePos + 1)}
+                className="inline-flex min-h-[40px] items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 text-xs font-semibold text-slate-700 dark:text-slate-200 disabled:opacity-30"
+              >
+                <span>{t.nextMatch}</span>
+                <ChevronRight className="h-4 w-4 rtl:rotate-180" />
+              </button>
+            </div>
           )}
         </div>
 
@@ -1887,6 +2326,7 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
               item.yRatio + 0.035,
               item.widthRatio,
               item.heightRatio,
+              snapToGrid,
             );
             const dupId = `new-txt-${Date.now()}`;
             const copy: TextEditOverlay = {
@@ -1938,6 +2378,8 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
             setPendingSignature({
               dataUrl: payload.dataUrl,
               signerName: payload.signerName,
+              signerTitle: payload.signerTitle,
+              widthRatio: payload.widthRatio,
               includeVerificationStamp: payload.includeVerificationStamp,
             });
             setShowSignatureModal(false);
@@ -1949,6 +2391,7 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
       {showOrganizer && (
         <PageOrganizerPanel
           t={t}
+          pdfProxy={parsed?.pdfProxy ?? null}
           pageOps={currentSnapshot.pageOps}
           onMovePage={(fromPos, toPos) => {
             commitSnapshot((prev) => ({
@@ -1962,16 +2405,28 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
               pageOps: rotatePageAtPosition(prev.pageOps, pos, deltaDegrees),
             }));
           }}
+          onRotateAll={() => {
+            commitSnapshot((prev) => ({
+              ...prev,
+              pageOps: rotateAllPagesInOrder(prev.pageOps, 90),
+            }));
+          }}
+          onReverseOrder={() => {
+            commitSnapshot((prev) => ({
+              ...prev,
+              pageOps: reversePageOrder(prev.pageOps),
+            }));
+          }}
           onDuplicatePage={(pos) => {
             commitSnapshot((prev) => ({
               ...prev,
               pageOps: duplicatePageAtPosition(prev.pageOps, pos),
             }));
           }}
-          onInsertBlankAfter={(pos) => {
+          onInsertBlankAfter={(pos, template: BlankPageTemplate) => {
             commitSnapshot((prev) => ({
               ...prev,
-              pageOps: insertBlankPageAfter(prev.pageOps, pos),
+              pageOps: insertBlankPageAfter(prev.pageOps, pos, template),
             }));
           }}
           onDeletePage={(pos) => handleDeletePagePos(pos)}

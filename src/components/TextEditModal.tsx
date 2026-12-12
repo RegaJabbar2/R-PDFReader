@@ -1,6 +1,7 @@
 import React, {useState} from 'react';
 import {
   AlignCenter,
+  AlignHorizontalJustifyCenter,
   AlignLeft,
   AlignRight,
   Bold,
@@ -41,16 +42,19 @@ export const TextEditModal: React.FC<TextEditModalProps> = ({
   const [bold, setBold] = useState(draft.bold);
   const [italic, setItalic] = useState(draft.italic);
   const [underline, setUnderline] = useState(Boolean(draft.underline));
+  const [xRatio, setXRatio] = useState(draft.xRatio);
 
   const colorChoices = ['#111827', '#1d4ed8', '#b91c1c', '#047857', '#6d28d9', '#d97706'];
   const bgChoices = [
-    {id: 'transparent', label: t.bgTransparent, swatch: 'transparent'},
-    {id: '#ffffff', label: t.bgWhite, swatch: '#ffffff'},
-    {id: '#fef08a', label: t.bgHighlight, swatch: '#fef08a'},
+    {id: 'transparent', label: t.bgTransparent},
+    {id: '#ffffff', label: t.bgWhite},
+    {id: '#fef08a', label: t.bgHighlight},
+    {id: '#e2e8f0', label: 'Slate'},
   ];
 
   const buildPayload = (): TextEditOverlay => ({
     ...draft,
+    xRatio,
     text,
     fontSizePt,
     fontFamily,
@@ -107,7 +111,7 @@ export const TextEditModal: React.FC<TextEditModalProps> = ({
         </div>
 
         {/* Font Family & Alignment */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-700 p-1">
             {(
               [
@@ -172,6 +176,15 @@ export const TextEditModal: React.FC<TextEditModalProps> = ({
               <AlignRight className="h-4 w-4" />
             </button>
           </div>
+
+          <button
+            type="button"
+            onClick={() => setXRatio(Math.max(0.02, (1 - draft.widthRatio) / 2))}
+            className="inline-flex min-h-[34px] items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-700 px-2.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+          >
+            <AlignHorizontalJustifyCenter className="h-3.5 w-3.5" />
+            <span>{t.centerHorizLabel}</span>
+          </button>
         </div>
 
         {/* Size & Bold/Italic/Underline */}
@@ -275,7 +288,7 @@ export const TextEditModal: React.FC<TextEditModalProps> = ({
 
         {/* Box Fill & Opacity */}
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
             <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
               {t.backgroundFill}
             </span>

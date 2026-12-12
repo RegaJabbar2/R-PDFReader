@@ -5,13 +5,14 @@ import {
   ChevronRight,
   FilePlus2,
   ImagePlus,
+  RefreshCw,
   RotateCw,
   ScanLine,
   Sparkles,
   Trash2,
 } from 'lucide-react';
 import type {TranslationStrings} from '../i18n/translations';
-import type {ScanFilter, ScannedPage} from '../types/pdf';
+import type {ScanFilter, ScannedPage, ScanPaperSize} from '../types/pdf';
 import {
   createSampleScanDataUrl,
   processScannedImage,
@@ -30,15 +31,23 @@ export const ScanView: React.FC<ScanViewProps> = ({t, onPdfCreated}) => {
 
   const [cameraReady, setCameraReady] = useState(false);
   const [cameraFailed, setCameraFailed] = useState(false);
+  const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment');
   const [scannedPages, setScannedPages] = useState<ScannedPage[]>([]);
   const [activeFilter, setActiveFilter] = useState<ScanFilter>('document_bw');
   const [brightness, setBrightness] = useState(0);
   const [contrast, setContrast] = useState(12);
+  const [trimPercent, setTrimPercent] = useState(0);
+  const [paperSize, setPaperSize] = useState<ScanPaperSize>('auto');
   const [docName, setDocName] = useState(`${t.scanDocumentName}_${new Date().toISOString().slice(0, 10)}`);
   const [isGenerating, setIsGenerating] = useState(false);
 
   useEffect(() => {
     let active = true;
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((tr) => tr.stop());
+      streamRef.current = null;
+    }
+
     const startCamera = async () => {
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
         if (active) setCameraFailed(true);
@@ -46,7 +55,7 @@ export const ScanView: React.FC<ScanViewProps> = ({t, onPdfCreated}) => {
       }
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
-          video: {facingMode: {ideal: 'environment'}},
+          video: {facingMode: {ideal: facingMode}},
           audio: false,
         });
         if (!active) {
@@ -61,7 +70,10 @@ export const ScanView: React.FC<ScanViewProps> = ({t, onPdfCreated}) => {
         setCameraReady(true);
         setCameraFailed(false);
       } catch {
-        if (active) setCameraFailed(true);
+        if (active) {
+          setCameraReady(false);
+          setCameraFailed(true);
+        }
       }
     };
 
@@ -73,13 +85,14 @@ export const ScanView: React.FC<ScanViewProps> = ({t, onPdfCreated}) => {
         streamRef.current = null;
       }
     };
-  }, []);
+  }, [facingMode]);
 
   const reprocessAll = async (
     pages: ScannedPage[],
     nextFilter: ScanFilter,
     nextBrightness: number,
     nextContrast: number,
+    nextTrim: number,
   ) => {
     const updated = await Promise.all(
       pages.map(async (p) => ({
@@ -87,12 +100,14 @@ export const ScanView: React.FC<ScanViewProps> = ({t, onPdfCreated}) => {
         filter: nextFilter,
         brightness: nextBrightness,
         contrast: nextContrast,
+        trimPercent: nextTrim,
         processedDataUrl: await processScannedImage(
           p.originalDataUrl,
           nextFilter,
           p.rotation,
           nextBrightness,
           nextContrast,
+          nextTrim,
         ),
       })),
     );
@@ -106,6 +121,7 @@ export const ScanView: React.FC<ScanViewProps> = ({t, onPdfCreated}) => {
       0,
       brightness,
       contrast,
+      trimPercent,
     );
     const id = `scan-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     setScannedPages((prev) => [
@@ -118,6 +134,7 @@ export const ScanView: React.FC<ScanViewProps> = ({t, onPdfCreated}) => {
         rotation: 0,
         brightness,
         contrast,
+        trimPercent,
       },
     ]);
   };
@@ -156,7 +173,7 @@ export const ScanView: React.FC<ScanViewProps> = ({t, onPdfCreated}) => {
 
   const handleFilterChange = async (filter: ScanFilter) => {
     setActiveFilter(filter);
-    await reprocessAll(scannedPages, filter, brightness, contrast);
+    await reprocessAll(scannedPages, filter, brightness, contrast, trimPercent);
   };
 
   const handleRotatePage = async (id: string) => {
@@ -173,6 +190,7 @@ export const ScanView: React.FC<ScanViewProps> = ({t, onPdfCreated}) => {
             nextRot,
             p.brightness ?? brightness,
             p.contrast ?? contrast,
+            p.trimPercent ?? trimPercent,
           ),
         };
       }),
@@ -200,7 +218,7 @@ export const ScanView: React.FC<ScanViewProps> = ({t, onPdfCreated}) => {
     setIsGenerating(true);
     try {
       const cleanName = (docName.trim() || t.scanDocumentName).replace(/\.pdf$/i, '') + '.pdf';
-      const {bytes, sha256, pageCount} = await scannedPagesToPdf(scannedPages, cleanName);
+      const {bytes, sha256, pageCount} = await scannedPagesToPdf(scannedPages, cleanName, paperSize);
       onPdfCreated(cleanName, bytes, sha256, pageCount);
       setScannedPages([]);
     } finally {
@@ -213,6 +231,12 @@ export const ScanView: React.FC<ScanViewProps> = ({t, onPdfCreated}) => {
     {id: 'magic_color', label: t.filterMagicColor},
     {id: 'grayscale', label: t.filterGrayscale},
     {id: 'original', label: t.filterOriginal},
+  ];
+
+  const paperSizes: Array<{id: ScanPaperSize; label: string}> = [
+    {id: 'auto', label: t.paperAuto},
+    {id: 'a4', label: t.paperA4},
+    {id: 'letter', label: t.paperLetter},
   ];
 
   return (
@@ -232,11 +256,19 @@ export const ScanView: React.FC<ScanViewProps> = ({t, onPdfCreated}) => {
         <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
           {t.scanTitle}
         </h2>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setFacingMode((m) => (m === 'environment' ? 'user' : 'environment'))}
+            className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm font-medium text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
+          >
+            <RefreshCw className="h-4 w-4" aria-hidden="true" />
+            <span>{t.switchCamera}</span>
+          </button>
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 py-2 text-sm font-medium text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
+            className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 py-2 text-sm font-medium text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
           >
             <ImagePlus className="h-4 w-4" aria-hidden="true" />
             <span>{t.importPhoto}</span>
@@ -244,7 +276,7 @@ export const ScanView: React.FC<ScanViewProps> = ({t, onPdfCreated}) => {
           <button
             type="button"
             onClick={() => void handleSampleScan()}
-            className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 py-2 text-sm font-medium text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
+            className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 py-2 text-sm font-medium text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
           >
             <Sparkles className="h-4 w-4" aria-hidden="true" />
             <span>{t.useSampleScan}</span>
@@ -309,8 +341,8 @@ export const ScanView: React.FC<ScanViewProps> = ({t, onPdfCreated}) => {
               </button>
             </div>
 
-            {/* Brightness & Contrast controls */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1 border-t border-slate-800">
+            {/* Brightness, Contrast & Edge Trim controls */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1 border-t border-slate-800">
               <label className="flex items-center gap-2 text-xs text-slate-300">
                 <span className="w-20 shrink-0">{t.brightnessLabel}</span>
                 <input
@@ -323,7 +355,7 @@ export const ScanView: React.FC<ScanViewProps> = ({t, onPdfCreated}) => {
                     const val = Number(e.target.value);
                     setBrightness(val);
                     if (scannedPages.length > 0) {
-                      void reprocessAll(scannedPages, activeFilter, val, contrast);
+                      void reprocessAll(scannedPages, activeFilter, val, contrast, trimPercent);
                     }
                   }}
                   className="flex-1 accent-[var(--accent-primary)]"
@@ -342,12 +374,31 @@ export const ScanView: React.FC<ScanViewProps> = ({t, onPdfCreated}) => {
                     const val = Number(e.target.value);
                     setContrast(val);
                     if (scannedPages.length > 0) {
-                      void reprocessAll(scannedPages, activeFilter, brightness, val);
+                      void reprocessAll(scannedPages, activeFilter, brightness, val, trimPercent);
                     }
                   }}
                   className="flex-1 accent-[var(--accent-primary)]"
                 />
                 <span className="w-8 text-end tabular-nums text-slate-400">{contrast}</span>
+              </label>
+              <label className="flex items-center gap-2 text-xs text-slate-300">
+                <span className="w-20 shrink-0">{t.trimEdgesLabel}</span>
+                <input
+                  type="range"
+                  min={0}
+                  max={12}
+                  step={2}
+                  value={trimPercent}
+                  onChange={(e) => {
+                    const val = Number(e.target.value);
+                    setTrimPercent(val);
+                    if (scannedPages.length > 0) {
+                      void reprocessAll(scannedPages, activeFilter, brightness, contrast, val);
+                    }
+                  }}
+                  className="flex-1 accent-[var(--accent-primary)]"
+                />
+                <span className="w-8 text-end tabular-nums text-slate-400">{trimPercent}%</span>
               </label>
             </div>
           </div>
@@ -433,6 +484,28 @@ export const ScanView: React.FC<ScanViewProps> = ({t, onPdfCreated}) => {
               </div>
 
               <div className="mt-4 space-y-3 border-t border-slate-200 dark:border-slate-800 pt-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
+                    {t.paperSizeLabel}
+                  </span>
+                  <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 p-0.5 bg-slate-50 dark:bg-slate-950">
+                    {paperSizes.map((ps) => (
+                      <button
+                        key={ps.id}
+                        type="button"
+                        onClick={() => setPaperSize(ps.id)}
+                        className={`min-h-[30px] rounded-md px-2.5 text-xs font-medium transition-colors ${
+                          paperSize === ps.id
+                            ? 'accent-bg text-white'
+                            : 'text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
+                        {ps.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
                 <input
                   type="text"
                   value={docName}

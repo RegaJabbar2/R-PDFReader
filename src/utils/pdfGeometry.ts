@@ -1,4 +1,5 @@
 import type {
+  BlankPageTemplate,
   EditorStateSnapshot,
   ExtractedTextItem,
   PageOperationState,
@@ -42,6 +43,7 @@ export function createInitialPageOps(pageCount: number): PageOperationState {
   return {
     pageOrder: Array.from({length: Math.max(1, pageCount)}, (_, i) => i),
     rotations: {},
+    pageTemplates: {},
   };
 }
 
@@ -71,7 +73,15 @@ export function movePageInOrder(
     if (deg % 360 !== 0) nextRotations[idx] = deg % 360;
   });
 
-  return {pageOrder: nextOrder, rotations: nextRotations};
+  const nextTemplates: Record<number, BlankPageTemplate> = {};
+  const oldTplList = state.pageOrder.map((_, idx) => state.pageTemplates?.[idx]);
+  const [movedTpl] = oldTplList.splice(fromPos, 1);
+  oldTplList.splice(toPos, 0, movedTpl);
+  oldTplList.forEach((tpl, idx) => {
+    if (tpl) nextTemplates[idx] = tpl;
+  });
+
+  return {pageOrder: nextOrder, rotations: nextRotations, pageTemplates: nextTemplates};
 }
 
 export function rotatePageAtPosition(
@@ -88,7 +98,43 @@ export function rotatePageAtPosition(
   } else {
     nextRotations[pos] = next;
   }
-  return {pageOrder: [...state.pageOrder], rotations: nextRotations};
+  return {
+    pageOrder: [...state.pageOrder],
+    rotations: nextRotations,
+    pageTemplates: state.pageTemplates ? {...state.pageTemplates} : {},
+  };
+}
+
+export function rotateAllPagesInOrder(
+  state: PageOperationState,
+  deltaDegrees = 90,
+): PageOperationState {
+  const nextRotations: Record<number, number> = {};
+  state.pageOrder.forEach((_, idx) => {
+    const next = ((state.rotations[idx] ?? 0) + deltaDegrees + 360) % 360;
+    if (next !== 0) nextRotations[idx] = next;
+  });
+  return {
+    pageOrder: [...state.pageOrder],
+    rotations: nextRotations,
+    pageTemplates: state.pageTemplates ? {...state.pageTemplates} : {},
+  };
+}
+
+export function reversePageOrder(state: PageOperationState): PageOperationState {
+  const len = state.pageOrder.length;
+  if (len <= 1) return state;
+  const nextOrder = [...state.pageOrder].reverse();
+  const nextRotations: Record<number, number> = {};
+  const nextTemplates: Record<number, BlankPageTemplate> = {};
+  for (let i = 0; i < len; i++) {
+    const oldPos = len - 1 - i;
+    const rot = state.rotations[oldPos] ?? 0;
+    if (rot % 360 !== 0) nextRotations[i] = rot % 360;
+    const tpl = state.pageTemplates?.[oldPos];
+    if (tpl) nextTemplates[i] = tpl;
+  }
+  return {pageOrder: nextOrder, rotations: nextRotations, pageTemplates: nextTemplates};
 }
 
 export function deletePageAtPosition(
@@ -106,12 +152,22 @@ export function deletePageAtPosition(
   oldRotList.forEach((deg, idx) => {
     if (deg % 360 !== 0) nextRotations[idx] = deg % 360;
   });
-  return {pageOrder: nextOrder, rotations: nextRotations};
+
+  const oldTplList = state.pageOrder
+    .map((_, i) => state.pageTemplates?.[i])
+    .filter((_, i) => i !== pos);
+  const nextTemplates: Record<number, BlankPageTemplate> = {};
+  oldTplList.forEach((tpl, idx) => {
+    if (tpl) nextTemplates[idx] = tpl;
+  });
+
+  return {pageOrder: nextOrder, rotations: nextRotations, pageTemplates: nextTemplates};
 }
 
 export function insertBlankPageAfter(
   state: PageOperationState,
   pos: number,
+  template: BlankPageTemplate = 'blank',
 ): PageOperationState {
   const insertAt = Math.min(state.pageOrder.length, Math.max(0, pos + 1));
   const nextOrder = [...state.pageOrder];
@@ -123,7 +179,15 @@ export function insertBlankPageAfter(
   oldRotList.forEach((deg, idx) => {
     if (deg % 360 !== 0) nextRotations[idx] = deg % 360;
   });
-  return {pageOrder: nextOrder, rotations: nextRotations};
+
+  const oldTplList = state.pageOrder.map((_, i) => state.pageTemplates?.[i]);
+  oldTplList.splice(insertAt, 0, template);
+  const nextTemplates: Record<number, BlankPageTemplate> = {};
+  oldTplList.forEach((tpl, idx) => {
+    if (tpl) nextTemplates[idx] = tpl;
+  });
+
+  return {pageOrder: nextOrder, rotations: nextRotations, pageTemplates: nextTemplates};
 }
 
 export function mergeTextOverlay(
@@ -180,6 +244,58 @@ export function searchExtractedText(
   return results;
 }
 
+function escapeRegExp(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+export function findAndReplaceTextOverlays(
+  extractedItems: ExtractedTextItem[],
+  currentEdits: TextEditOverlay[],
+  findQuery: string,
+  replaceWith: string,
+  matchCase = false,
+): {nextEdits: TextEditOverlay[]; replacedCount: number} {
+  if (!findQuery) return {nextEdits: currentEdits, replacedCount: 0};
+  const flags = matchCase ? 'g' : 'gi';
+  const regex = new RegExp(escapeRegExp(findQuery), flags);
+
+  let nextEdits = [...currentEdits];
+  let replacedCount = 0;
+
+  const editedBySource = new Map<string, TextEditOverlay>();
+  for (const edit of nextEdits) {
+    if (edit.sourceItemId) editedBySource.set(edit.sourceItemId, edit);
+  }
+
+  for (const edit of currentEdits) {
+    if (regex.test(edit.text)) {
+      regex.lastIndex = 0;
+      const matches = edit.text.match(regex);
+      replacedCount += matches ? matches.length : 1;
+      nextEdits = mergeTextOverlay(nextEdits, {
+        ...edit,
+        text: edit.text.replace(regex, replaceWith),
+      });
+    }
+    regex.lastIndex = 0;
+  }
+
+  for (const item of extractedItems) {
+    if (editedBySource.has(item.id)) continue;
+    if (regex.test(item.originalText)) {
+      regex.lastIndex = 0;
+      const matches = item.originalText.match(regex);
+      replacedCount += matches ? matches.length : 1;
+      const overlay = createOverlayFromExtracted(item);
+      overlay.text = item.originalText.replace(regex, replaceWith);
+      nextEdits = mergeTextOverlay(nextEdits, overlay);
+    }
+    regex.lastIndex = 0;
+  }
+
+  return {nextEdits, replacedCount};
+}
+
 export function cloneSnapshot(snapshot: EditorStateSnapshot): EditorStateSnapshot {
   return JSON.parse(JSON.stringify(snapshot)) as EditorStateSnapshot;
 }
@@ -199,12 +315,15 @@ export function clampMovedTextBox(
   yRatio: number,
   widthRatio: number,
   heightRatio: number,
+  snapToGrid = false,
 ): {xRatio: number; yRatio: number} {
   const safeW = Math.min(0.98, Math.max(0.02, widthRatio));
   const safeH = Math.min(0.98, Math.max(0.015, heightRatio));
+  const rawX = snapToGrid ? Math.round(xRatio * 50) / 50 : xRatio;
+  const rawY = snapToGrid ? Math.round(yRatio * 50) / 50 : yRatio;
   return {
-    xRatio: Math.max(0, Math.min(1 - Math.min(safeW, 0.25), xRatio)),
-    yRatio: Math.max(0, Math.min(1 - Math.min(safeH, 0.12), yRatio)),
+    xRatio: Math.max(0, Math.min(1 - Math.min(safeW, 0.25), rawX)),
+    yRatio: Math.max(0, Math.min(1 - Math.min(safeH, 0.12), rawY)),
   };
 }
 
@@ -243,7 +362,15 @@ export function duplicatePageAtPosition(
   oldRotList.forEach((deg, idx) => {
     if (deg % 360 !== 0) nextRotations[idx] = deg % 360;
   });
-  return {pageOrder: nextOrder, rotations: nextRotations};
+
+  const oldTplList = state.pageOrder.map((_, i) => state.pageTemplates?.[i]);
+  oldTplList.splice(insertAt, 0, oldTplList[pos]);
+  const nextTemplates: Record<number, BlankPageTemplate> = {};
+  oldTplList.forEach((tpl, idx) => {
+    if (tpl) nextTemplates[idx] = tpl;
+  });
+
+  return {pageOrder: nextOrder, rotations: nextRotations, pageTemplates: nextTemplates};
 }
 
 export function parsePageRanges(rangeText: string, totalPages: number): number[] {
@@ -306,5 +433,3 @@ export function createOverlayFromExtracted(item: ExtractedTextItem): TextEditOve
     coverBackground: true,
   };
 }
-
-

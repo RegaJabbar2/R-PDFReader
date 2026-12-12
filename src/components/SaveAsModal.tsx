@@ -10,6 +10,7 @@ interface SaveAsModalProps {
     newName: string;
     saveToLibrary: boolean;
     downloadFile: boolean;
+    includePageNumbers: boolean;
   }) => Promise<void>;
 }
 
@@ -23,6 +24,7 @@ export const SaveAsModal: React.FC<SaveAsModalProps> = ({
   const [nameInput, setNameInput] = useState(`${baseName}_copy`);
   const [saveToLibrary, setSaveToLibrary] = useState(true);
   const [downloadFile, setDownloadFile] = useState(true);
+  const [includePageNumbers, setIncludePageNumbers] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -35,6 +37,7 @@ export const SaveAsModal: React.FC<SaveAsModalProps> = ({
         newName: cleanName,
         saveToLibrary,
         downloadFile,
+        includePageNumbers,
       });
     } finally {
       setIsSaving(false);
@@ -102,6 +105,15 @@ export const SaveAsModal: React.FC<SaveAsModalProps> = ({
               className="h-4 w-4 rounded accent-[var(--accent-primary)]"
             />
             <span>{t.downloadToDevice}</span>
+          </label>
+          <label className="flex items-center gap-2.5 text-sm text-slate-700 dark:text-slate-300 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={includePageNumbers}
+              onChange={(e) => setIncludePageNumbers(e.target.checked)}
+              className="h-4 w-4 rounded accent-[var(--accent-primary)]"
+            />
+            <span>{t.includePageNumbers}</span>
           </label>
         </div>
 

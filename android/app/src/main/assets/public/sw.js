@@ -77,9 +77,6 @@ define(['./workbox-7e5eb42b'], (function (workbox) { 'use strict';
    * See https://goo.gl/S9QRab
    */
   workbox.precacheAndRoute([{
-    "url": "registerSW.js",
-    "revision": "1872c500de691dce40960bb85481de07"
-  }, {
     "url": "pwa-maskable-512x512.png",
     "revision": "ce67e4e40a130bc6f17b6e5d87ec6317"
   }, {
@@ -90,7 +87,7 @@ define(['./workbox-7e5eb42b'], (function (workbox) { 'use strict';
     "revision": "a185ebb970482e0fdfde2a5ca6b2605b"
   }, {
     "url": "index.html",
-    "revision": "9513943f2495563bb993c3572a9813b0"
+    "revision": "35770757d7e4eee6fc17c90f090f7250"
   }, {
     "url": "icon.svg",
     "revision": "f7be00eff26ac7661829ca19029bc72e"
@@ -98,13 +95,16 @@ define(['./workbox-7e5eb42b'], (function (workbox) { 'use strict';
     "url": "apple-touch-icon.png",
     "revision": "90aa821a20ca4c38d40639268e3640bd"
   }, {
+    "url": "assets/workbox-window.prod.es5-Bd17z0YL.js",
+    "revision": null
+  }, {
     "url": "assets/pdf.worker.min-CIqJB0yW.mjs",
     "revision": null
   }, {
-    "url": "assets/index-CUGDIgcw.css",
+    "url": "assets/index-ClAMxs0m.css",
     "revision": null
   }, {
-    "url": "assets/index-Bk5kB8oY.js",
+    "url": "assets/index-Bp0ojXm4.js",
     "revision": null
   }, {
     "url": "assets/aistudio/Gemini_Generated_Image_26m46o26m46o26m4_0bee538e.jpeg",
@@ -129,6 +129,6 @@ define(['./workbox-7e5eb42b'], (function (workbox) { 'use strict';
     "revision": "116c14ac2a63d78417e64fd429ac6808"
   }], {});
   workbox.cleanupOutdatedCaches();
-  workbox.registerRoute(new workbox.NavigationRoute(workbox.createHandlerBoundToURL("index.html")));
+  workbox.registerRoute(new workbox.NavigationRoute(workbox.createHandlerBoundToURL("/index.html")));
 
 }));

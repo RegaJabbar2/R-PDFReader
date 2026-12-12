@@ -8,6 +8,7 @@ import {
   createOverlayFromExtracted,
   deletePageAtPosition,
   duplicatePageAtPosition,
+  findAndReplaceTextOverlays,
   formatFileSize,
   hashPinSync,
   insertBlankPageAfter,
@@ -15,6 +16,8 @@ import {
   movePageInOrder,
   normalizeRect,
   parsePageRanges,
+  reversePageOrder,
+  rotateAllPagesInOrder,
   rotatePageAtPosition,
   searchExtractedText,
 } from './pdfGeometry';
@@ -34,7 +37,7 @@ test('normalizeRect clamps to [0,1] and enforces positive size', () => {
   assert.ok(Math.abs(rect.heightRatio - 0.4) < 1e-9);
 });
 
-test('page operations reorder, rotate, insert blank, and delete safely', () => {
+test('page operations reorder, rotate, reverse, rotate-all, insert templated blank, and delete safely', () => {
   let state = createInitialPageOps(3);
   assert.deepEqual(state.pageOrder, [0, 1, 2]);
 
@@ -45,12 +48,22 @@ test('page operations reorder, rotate, insert blank, and delete safely', () => {
   assert.deepEqual(state.pageOrder, [1, 0, 2]);
   assert.equal(state.rotations[0], 90);
 
-  state = insertBlankPageAfter(state, 0);
+  state = insertBlankPageAfter(state, 0, 'lined');
   assert.deepEqual(state.pageOrder, [1, -1, 0, 2]);
   assert.equal(state.rotations[0], 90);
+  assert.equal(state.pageTemplates?.[1], 'lined');
+
+  state = reversePageOrder(state);
+  assert.deepEqual(state.pageOrder, [2, 0, -1, 1]);
+  assert.equal(state.rotations[3], 90);
+  assert.equal(state.pageTemplates?.[2], 'lined');
+
+  state = rotateAllPagesInOrder(state, 90);
+  assert.equal(state.rotations[0], 90);
+  assert.equal(state.rotations[3], 180);
 
   state = deletePageAtPosition(state, 0);
-  assert.deepEqual(state.pageOrder, [-1, 0, 2]);
+  assert.deepEqual(state.pageOrder, [0, -1, 1]);
 
   // Deleting down to single page stops at 1 page
   state = deletePageAtPosition(state, 0);
@@ -59,7 +72,7 @@ test('page operations reorder, rotate, insert blank, and delete safely', () => {
   assert.equal(finalState.pageOrder.length, 1);
 });
 
-test('mergeTextOverlay updates matching sourceItemId and search reflects edited text', () => {
+test('mergeTextOverlay and findAndReplaceTextOverlays update text while preserving cover coords', () => {
   const items = [
     {
       id: 'p0-1',
@@ -67,6 +80,18 @@ test('mergeTextOverlay updates matching sourceItemId and search reflects edited 
       originalText: 'Old Company Name',
       xRatio: 0.1,
       yRatio: 0.1,
+      widthRatio: 0.2,
+      heightRatio: 0.03,
+      fontSizePt: 12,
+      isBold: false,
+      isItalic: false,
+    },
+    {
+      id: 'p1-1',
+      pageIndex: 1,
+      originalText: 'Old Logo Inc',
+      xRatio: 0.2,
+      yRatio: 0.3,
       widthRatio: 0.2,
       heightRatio: 0.03,
       fontSizePt: 12,
@@ -97,6 +122,12 @@ test('mergeTextOverlay updates matching sourceItemId and search reflects edited 
   assert.equal(matches.length, 1);
   assert.equal(matches[0].text, 'Zagros Tech LLC');
 
+  const replaced = findAndReplaceTextOverlays(items, edits, 'old', 'New', false);
+  assert.equal(replaced.replacedCount, 1);
+  const p1Edit = replaced.nextEdits.find((e) => e.sourceItemId === 'p1-1');
+  assert.equal(p1Edit?.text, 'New Logo Inc');
+  assert.equal(p1Edit?.coverXRatio, 0.2);
+
   edits = mergeTextOverlay(edits, {
     ...edits[0],
     text: 'Erbil Studio',
@@ -114,12 +145,10 @@ test('hashPinSync produces consistent non-plaintext hashes', () => {
   assert.ok(!h1.includes('1234'));
 });
 
-test('text scaling, baseline alignment, clamping, and original cover preservation stay exact', () => {
-  // Font scaling uses actual PDF page width in points
+test('text scaling, baseline alignment, clamping, snap-to-grid, and cover preservation stay exact', () => {
   assert.equal(calculateCssFontSizePx(12, 612, 612), 12);
   assert.equal(calculateCssFontSizePx(12, 760, 595.28), (12 * 760) / 595.28);
 
-  // Baseline round-trips exact topY = baselineY - fontHeight * 0.85
   const pageH = 841.89;
   const fontSize = 14;
   const origBaselinePdfY = 680;
@@ -129,11 +158,9 @@ test('text scaling, baseline alignment, clamping, and original cover preservatio
   const savedBaselineY = calculatePdfLineBaselineY(pageH, yRatio, fontSize, 0, 1.2);
   assert.ok(Math.abs(savedBaselineY - origBaselinePdfY) < 1e-6);
 
-  // Second line shifts down by fontSize * 1.2
   const secondLineY = calculatePdfLineBaselineY(pageH, yRatio, fontSize, 1, 1.2);
   assert.ok(Math.abs(secondLineY - (origBaselinePdfY - fontSize * 1.2)) < 1e-6);
 
-  // Moving an extracted overlay preserves cover box at original position
   const overlay = createOverlayFromExtracted({
     id: 'p0-t1',
     pageIndex: 0,
@@ -152,7 +179,10 @@ test('text scaling, baseline alignment, clamping, and original cover preservatio
   assert.equal(overlay.coverXRatio, 0.1);
   assert.equal(overlay.coverYRatio, 0.2);
 
-  // Out-of-bounds moves stay clamped within page
+  const snapped = clampMovedTextBox(0.513, 0.709, 0.2, 0.03, true);
+  assert.ok(Math.abs(snapped.xRatio - 0.52) < 1e-9);
+  assert.ok(Math.abs(snapped.yRatio - 0.7) < 1e-9);
+
   const clamped = clampMovedTextBox(-0.2, 1.4, 0.2, 0.05);
   assert.equal(clamped.xRatio, 0);
   assert.ok(clamped.yRatio <= 1 - 0.05);
@@ -171,5 +201,3 @@ test('duplicatePageAtPosition and parsePageRanges work reliably', () => {
   assert.deepEqual(parsePageRanges('3-1', 5), [0, 1, 2]);
   assert.deepEqual(parsePageRanges('invalid', 3), [0, 1, 2]);
 });
-
-

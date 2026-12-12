@@ -4,12 +4,14 @@ import {
   CheckSquare,
   Copy,
   Download,
+  FilePlus2,
   FileText,
   FolderOpen,
   Pencil,
   Search,
   ShieldCheck,
   Square,
+  Star,
   Trash2,
   X,
 } from 'lucide-react';
@@ -17,15 +19,17 @@ import type {TranslationStrings} from '../i18n/translations';
 import type {StoredPdfFile} from '../types/pdf';
 import {formatFileSize} from '../utils/pdfGeometry';
 
-type SortOption = 'recent' | 'name' | 'size';
-type FilterOption = 'all' | 'signed';
+type SortOption = 'recent' | 'name' | 'size' | 'pages';
+type FilterOption = 'all' | 'signed' | 'favorites';
 
 interface PdfFilesViewProps {
   t: TranslationStrings;
   files: StoredPdfFile[];
   isLoading: boolean;
   onOpenLocalFile: (file: File) => void;
+  onCreateBlankPdf: () => void;
   onSelectPdf: (file: StoredPdfFile) => void;
+  onToggleFavorite: (id: string) => void;
   onDeletePdf: (id: string) => void;
   onDeleteMultiplePdfs: (ids: string[]) => void;
   onClearAllPdfs: () => void;
@@ -40,7 +44,9 @@ export const PdfFilesView: React.FC<PdfFilesViewProps> = ({
   files,
   isLoading,
   onOpenLocalFile,
+  onCreateBlankPdf,
   onSelectPdf,
+  onToggleFavorite,
   onDeletePdf,
   onDeleteMultiplePdfs,
   onClearAllPdfs,
@@ -64,18 +70,24 @@ export const PdfFilesView: React.FC<PdfFilesViewProps> = ({
     const query = searchQuery.trim().toLowerCase();
     const list = files.filter((f) => {
       if (filterBy === 'signed' && !f.isSigned) return false;
+      if (filterBy === 'favorites' && !f.isFavorite) return false;
       if (query && !f.name.toLowerCase().includes(query)) return false;
       return true;
     });
     return [...list].sort((a, b) => {
       if (sortBy === 'name') return a.name.localeCompare(b.name);
       if (sortBy === 'size') return b.sizeBytes - a.sizeBytes;
+      if (sortBy === 'pages') return b.pageCount - a.pageCount;
       return b.lastOpenedAt - a.lastOpenedAt;
     });
   }, [files, searchQuery, filterBy, sortBy]);
 
   const totalSizeBytes = useMemo(
     () => files.reduce((sum, f) => sum + f.sizeBytes, 0),
+    [files],
+  );
+  const totalPages = useMemo(
+    () => files.reduce((sum, f) => sum + f.pageCount, 0),
     [files],
   );
 
@@ -134,9 +146,9 @@ export const PdfFilesView: React.FC<PdfFilesViewProps> = ({
         className="sr-only"
       />
 
-      {/* Top row: Open PDF pinned strictly at top-left */}
+      {/* Top row: Open PDF pinned strictly at top-left + New Blank PDF */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex items-center justify-start">
+        <div className="flex flex-wrap items-center justify-start gap-2">
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
@@ -144,6 +156,15 @@ export const PdfFilesView: React.FC<PdfFilesViewProps> = ({
           >
             <FolderOpen className="h-5 w-5" aria-hidden="true" />
             <span>{t.openPdf}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onCreateBlankPdf}
+            className="inline-flex min-h-[48px] items-center gap-2 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-4 py-3 text-sm font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+          >
+            <FilePlus2 className="h-4 w-4 accent-text" aria-hidden="true" />
+            <span>{t.newBlankPdf}</span>
           </button>
         </div>
 
@@ -166,7 +187,7 @@ export const PdfFilesView: React.FC<PdfFilesViewProps> = ({
       {/* Directly below: Recent Opened PDF Files */}
       <section aria-labelledby="recent-pdfs-heading" className="mt-6">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 pb-2.5">
-          <div className="flex items-baseline gap-2.5">
+          <div className="flex flex-wrap items-baseline gap-2.5">
             <h2
               id="recent-pdfs-heading"
               className="text-base font-semibold tracking-tight text-slate-900 dark:text-slate-100"
@@ -174,7 +195,8 @@ export const PdfFilesView: React.FC<PdfFilesViewProps> = ({
               {t.recentOpenedPdfs}
             </h2>
             <span className="text-xs font-medium tabular-nums text-slate-500 dark:text-slate-400">
-              {visibleFiles.length} · {formatFileSize(totalSizeBytes)}
+              {visibleFiles.length} · {totalPages} {t.pagesLabel} ·{' '}
+              {formatFileSize(totalSizeBytes)}
             </span>
           </div>
 
@@ -185,7 +207,7 @@ export const PdfFilesView: React.FC<PdfFilesViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setFilterBy('all')}
-                  className={`min-h-[34px] rounded-lg px-2.5 text-xs font-medium transition-colors ${
+                  className={`min-h-[34px] rounded-lg px-2.5 text-xs font-medium transition-colors whitespace-nowrap ${
                     filterBy === 'all'
                       ? 'accent-bg text-white'
                       : 'text-slate-600 dark:text-slate-300'
@@ -196,13 +218,24 @@ export const PdfFilesView: React.FC<PdfFilesViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setFilterBy('signed')}
-                  className={`min-h-[34px] rounded-lg px-2.5 text-xs font-medium transition-colors ${
+                  className={`min-h-[34px] rounded-lg px-2.5 text-xs font-medium transition-colors whitespace-nowrap ${
                     filterBy === 'signed'
                       ? 'accent-bg text-white'
                       : 'text-slate-600 dark:text-slate-300'
                   }`}
                 >
                   {t.filterSigned}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFilterBy('favorites')}
+                  className={`min-h-[34px] rounded-lg px-2.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                    filterBy === 'favorites'
+                      ? 'accent-bg text-white'
+                      : 'text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  {t.filterFavorites}
                 </button>
               </div>
 
@@ -216,6 +249,7 @@ export const PdfFilesView: React.FC<PdfFilesViewProps> = ({
                 <option value="recent">{t.sortRecent}</option>
                 <option value="name">{t.sortName}</option>
                 <option value="size">{t.sortSize}</option>
+                <option value="pages">{t.sortPages}</option>
               </select>
 
               {/* Multi-select toggle */}
@@ -319,13 +353,23 @@ export const PdfFilesView: React.FC<PdfFilesViewProps> = ({
             <p className="mx-auto mt-1.5 max-w-md text-sm text-slate-600 dark:text-slate-400">
               {t.noRecentPdfsDesc}
             </p>
-            <button
-              type="button"
-              onClick={onLoadSamplePdf}
-              className="mt-5 inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-4 py-2 text-sm font-medium text-slate-900 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors"
-            >
-              {t.loadSamplePdf}
-            </button>
+            <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+              <button
+                type="button"
+                onClick={onCreateBlankPdf}
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-xl accent-bg px-4 py-2 text-sm font-semibold text-white transition-colors"
+              >
+                <FilePlus2 className="h-4 w-4" aria-hidden="true" />
+                <span>{t.newBlankPdf}</span>
+              </button>
+              <button
+                type="button"
+                onClick={onLoadSamplePdf}
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-4 py-2 text-sm font-medium text-slate-900 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors"
+              >
+                {t.loadSamplePdf}
+              </button>
+            </div>
           </div>
         ) : (
           <ul className="mt-3 divide-y divide-slate-200 dark:divide-slate-800 overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
@@ -427,13 +471,30 @@ export const PdfFilesView: React.FC<PdfFilesViewProps> = ({
                       </div>
 
                       {!selectionMode && (
-                        <div className="flex items-center justify-end gap-1 shrink-0">
+                        <div className="flex items-center justify-end gap-0.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => onToggleFavorite(file.id)}
+                            aria-label={`${t.favoriteLabel} ${file.name}`}
+                            aria-pressed={Boolean(file.isFavorite)}
+                            title={t.favoriteLabel}
+                            className={`min-h-[44px] min-w-[40px] inline-flex items-center justify-center rounded-xl transition-colors ${
+                              file.isFavorite
+                                ? 'text-amber-500 hover:bg-amber-50 dark:hover:bg-amber-950/30'
+                                : 'text-slate-400 dark:text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800'
+                            }`}
+                          >
+                            <Star
+                              className={`h-4 w-4 ${file.isFavorite ? 'fill-current' : ''}`}
+                              aria-hidden="true"
+                            />
+                          </button>
                           <button
                             type="button"
                             onClick={() => onDuplicatePdf(file)}
                             aria-label={`${t.duplicateFile} ${file.name}`}
                             title={t.duplicateFile}
-                            className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100 transition-colors"
+                            className="min-h-[44px] min-w-[40px] inline-flex items-center justify-center rounded-xl text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100 transition-colors"
                           >
                             <Copy className="h-4 w-4" aria-hidden="true" />
                           </button>
@@ -442,7 +503,7 @@ export const PdfFilesView: React.FC<PdfFilesViewProps> = ({
                             onClick={() => onExportPdf(file)}
                             aria-label={`${t.exportFile} ${file.name}`}
                             title={t.exportFile}
-                            className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100 transition-colors"
+                            className="min-h-[44px] min-w-[40px] inline-flex items-center justify-center rounded-xl text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100 transition-colors"
                           >
                             <Download className="h-4 w-4" aria-hidden="true" />
                           </button>
@@ -451,7 +512,7 @@ export const PdfFilesView: React.FC<PdfFilesViewProps> = ({
                             onClick={() => startRename(file)}
                             aria-label={`${t.renameFile} ${file.name}`}
                             title={t.renameFile}
-                            className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100 transition-colors"
+                            className="min-h-[44px] min-w-[40px] inline-flex items-center justify-center rounded-xl text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100 transition-colors"
                           >
                             <Pencil className="h-4 w-4" aria-hidden="true" />
                           </button>
@@ -460,7 +521,7 @@ export const PdfFilesView: React.FC<PdfFilesViewProps> = ({
                             onClick={() => onDeletePdf(file.id)}
                             aria-label={`${t.deleteFile} ${file.name}`}
                             title={t.deleteFile}
-                            className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl text-slate-500 dark:text-slate-400 hover:bg-red-50 dark:hover:bg-red-950/40 hover:text-red-600 dark:hover:text-red-400 transition-colors"
+                            className="min-h-[44px] min-w-[40px] inline-flex items-center justify-center rounded-xl text-slate-500 dark:text-slate-400 hover:bg-red-50 dark:hover:bg-red-950/40 hover:text-red-600 dark:hover:text-red-400 transition-colors"
                           >
                             <Trash2 className="h-4 w-4" aria-hidden="true" />
                           </button>
